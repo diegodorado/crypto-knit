@@ -9,7 +9,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "node --experimental-transform-types --no-warnings test/brother-fdd.test.ts && node --experimental-transform-types --no-warnings test/pattern.test.ts && node --experimental-transform-types --no-warnings test/color.test.ts && node --experimental-transform-types --no-warnings test/portrait.test.ts",
-    "upload": "dotenv -- bash -c 'ncftpput -z -R -v -m -u \"$FTPUSR\" -p \"$FTPPWD\"  ftp.ceiborg.com /public_html/cryptoknit dist/*'"
+    "upload": "dotenv -- bash -c 'ncftpput -z -R -v -m -u \"$FTPUSR\" -p \"$FTPPWD\"  ftp.ceiborg.com /public_html/cryptoknit dist/* dist/.htaccess'"
   },
   "devDependencies": {
     "@typescript-eslint/eslint-plugin": "^6.16.0",

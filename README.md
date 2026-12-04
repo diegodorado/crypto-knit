@@ -41,3 +41,10 @@ The eyes come out well, but the cropping is not right yet.
 - [ ] Line art and engravings: the face detector misses them.
 - [ ] Add skin-tone yarns to the default catalog. Faces currently map to pinks and reds.
 - [ ] Knitting limits per machine: colors per row, float length.
+
+### Machines
+
+- [ ] Passap: the message sent to the machine starts with a fixed `4` (`src/machines/passap.ts`).
+      It is unknown whether that is the number of colors or a fixed format code. Verify it on
+      the hardware with a 2- and 3-color pattern. If it is the color count, send the pattern's
+      count instead.
