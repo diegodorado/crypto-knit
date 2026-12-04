@@ -1,5 +1,6 @@
 import knitShader from './knit.frag?raw'
 import { type Hsv, hexToHsv, hsvToHex } from './color.ts'
+import { type GalleryImage, loadGallery } from './gallery.ts'
 import './app.sass'
 import { Passap } from './machines/passap.ts'
 import { Brother, BROTHER_MODELS } from './machines/brother.ts'
@@ -106,6 +107,8 @@ const setStatus = (message: string, level: StatusLevel = 'info') => {
   }
   console.log(message)
   statusEl.innerText = message
+  // long messages are cut off; the full text on hover
+  statusEl.title = message
   statusEl.className = level
 }
 
@@ -293,14 +296,18 @@ const handleCanvasMouseLeave = () => {
  * The last imported image, kept until the first stroke so resizing redraws it at the new size
  * instead of resampling the cells (no detail lost going down and back up).
  */
-let importedImage: { image: HTMLImageElement; colors: ImageColors; crop: Crop } | null = null
+let importedImage: { image: HTMLImageElement; colors: ImageColors; crop: Crop; pixelated: boolean } | null = null
 
-/** The image, cropped (percent per edge), scaled to w x h, as RGBA. */
-const rasterize = (image: HTMLImageElement, w: number, h: number, crop: Crop = NO_CROP) => {
+/**
+ * The image, cropped (percent per edge), scaled to w x h, as RGBA. Pixel art scales with nearest
+ * neighbor so its pixels stay crisp; anything else is smoothed.
+ */
+const rasterize = (image: HTMLImageElement, w: number, h: number, crop: Crop = NO_CROP, pixelated = false) => {
   const tmp = document.createElement('canvas')
   tmp.width = w
   tmp.height = h
   const tmpCtx = getContext(tmp)
+  tmpCtx.imageSmoothingEnabled = !pixelated
   tmpCtx.imageSmoothingQuality = 'high'
   const iw = image.naturalWidth
   const ih = image.naturalHeight
@@ -312,27 +319,63 @@ const rasterize = (image: HTMLImageElement, w: number, h: number, crop: Crop = N
   return tmpCtx.getImageData(0, 0, w, h).data
 }
 
-const handleFileChange = () => {
-  const [file] = filepicker.files ?? []
-  if (!file) return
-  const url = URL.createObjectURL(file)
+/** Load an image and make it the pattern: scaled to the current size, reduced to slots. */
+const importImage = (src: string, name: string, done?: () => void, pixelated = false) => {
   const img = new Image()
+  // gallery images come from another origin: ask for CORS so the pixels can be read
+  img.crossOrigin = 'anonymous'
   img.onload = () => {
-    URL.revokeObjectURL(url)
-    // scale the image to the pattern size, then reduce it to slots
-    const imported = indexImage(rasterize(img, width, height), width, height, catalog)
+    const imported = indexImage(rasterize(img, width, height, NO_CROP, pixelated), width, height, catalog)
     cells = imported.cells
     threads = imported.threads
-    importedImage = { image: img, colors: imported.imageColors, crop: { ...NO_CROP } }
+    importedImage = { image: img, colors: imported.imageColors, crop: { ...NO_CROP }, pixelated }
     updatePatternInfo()
     updateSelectedColor()
     render()
     saveState()
+    done?.()
   }
-  img.onerror = () => setStatus(`Could not load ${file.name}`, 'error')
-  img.src = url
+  img.onerror = () => setStatus(`Could not load ${name}`, 'error')
+  img.src = src
+}
+
+const handleFileChange = () => {
+  const [file] = filepicker.files ?? []
+  if (!file) return
+  const url = URL.createObjectURL(file)
+  importImage(url, file.name, () => URL.revokeObjectURL(url))
   // reset so picking the same file again still triggers change
   filepicker.value = ''
+}
+
+// --- sample gallery (Pixel Atlas, see gallery.ts)
+
+const galleryBtn = $('galleryBtn')
+const galleryPane = $('galleryPane')
+let galleryImages: GalleryImage[] = []
+
+const toggleGallery = async (open = galleryPane.hidden) => {
+  galleryPane.hidden = !open
+  galleryBtn.classList.toggle('open', open)
+  if (!open) return
+  galleryPane.style.top = `${galleryBtn.offsetTop}px`
+  if (galleryImages.length) return
+  galleryPane.innerHTML = '<div class="message">Loading images…</div>'
+  try {
+    galleryImages = await loadGallery()
+    galleryPane.innerHTML = galleryImages
+      .map((g, i) => `<img src="${g.thumbnail}" data-index="${i}" alt="" title="${g.title.replace(/"/g, '&quot;')}" loading="lazy" />`)
+      .join('')
+  } catch (e) {
+    galleryPane.innerHTML = `<div class="message">Could not load the gallery: ${(e as Error).message}</div>`
+  }
+}
+
+const pickGalleryImage = (g: GalleryImage) => {
+  toggleGallery(false)
+  setStatus(`Loading "${g.title}"…`)
+  // credit stays in the status bar (CC BY / BY-SA require it)
+  importImage(g.thumbnail, g.title, () => setStatus(g.attribution), g.pixelated)
 }
 
 interface Sized {
@@ -357,7 +400,10 @@ const setAspect = (a: number) => {
 /** Resize to w x h, resampling `from` (by default the current pattern). */
 const setCanvasSize = (w: number, h: number, from: Omit<Sized, 'aspect'> = { cells, width, height }) => {
   cells = importedImage
-    ? cellsFromImage(rasterize(importedImage.image, w, h, importedImage.crop), importedImage.colors)
+    ? cellsFromImage(
+        rasterize(importedImage.image, w, h, importedImage.crop, importedImage.pixelated),
+        importedImage.colors
+      )
     : resample(from.cells, from.width, from.height, w, h)
   width = w
   height = h
@@ -896,7 +942,19 @@ const init = () => {
   exportBtn.addEventListener('click', (e) => {
     e.stopPropagation()
     toggleMachineMenu(false)
+    toggleGallery(false)
     toggleExportMenu()
+  })
+  galleryBtn.addEventListener('click', (e) => {
+    e.stopPropagation()
+    toggleMachineMenu(false)
+    toggleExportMenu(false)
+    toggleGallery()
+  })
+  galleryPane.addEventListener('click', (e) => {
+    e.stopPropagation()
+    const index = (e.target as HTMLElement).dataset.index
+    if (index !== undefined) pickGalleryImage(galleryImages[Number(index)])
   })
   exportMenu.addEventListener('click', (e) => {
     e.stopPropagation()
@@ -932,6 +990,7 @@ const init = () => {
 
   document.addEventListener('click', () => {
     toggleMachineMenu(false)
+    toggleGallery(false)
     toggleBrushMenu(false)
     toggleExportMenu(false)
     if (!pointerFromPicker) closeThreadPicker()
@@ -940,6 +999,7 @@ const init = () => {
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return
     toggleMachineMenu(false)
+    toggleGallery(false)
     toggleBrushMenu(false)
     toggleExportMenu(false)
     // first Escape leaves the yarn editor, the next one closes the picker
