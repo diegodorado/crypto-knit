@@ -37,6 +37,8 @@ import {
   reduceColors,
   resample,
   toRgba,
+  yarnMatches,
+  SAME_COLOR,
 } from './pattern.ts'
 
 
@@ -354,6 +356,7 @@ const importImage = (src: string, name: string, done?: () => void, pixelated = f
     render()
     saveState()
     done?.()
+    showYarnMatch()
   }
   img.onerror = () => setStatus(`Could not load ${name}`, 'error')
   img.src = src
@@ -416,6 +419,7 @@ const handlePortraitChange = () => {
       render()
       saveState()
       setStatus(`Portrait from ${file.name}`)
+      showYarnMatch()
     } catch (e) {
       setStatus(`Portrait: ${(e as Error).message}`, 'error')
     }
@@ -850,6 +854,77 @@ const setColors = (n: number) => {
   updateSelectedColor()
   render()
   saveState()
+  if (held) showYarnMatch()
+}
+
+// --- yarn match: after an import, the image's own colors next to the yarns picked for them
+
+const matchModal = $('matchModal')
+const matchRows = $('matchRows')
+const matchExactCanvas = $<HTMLCanvasElement>('matchExactCanvas')
+const matchYarnCanvas = $<HTMLCanvasElement>('matchYarnCanvas')
+const matchAddAllBtn = $<HTMLButtonElement>('matchAddAllBtn')
+
+const currentMatches = () => (importedImage ? yarnMatches(importedImage.colors, threads, colors) : [])
+
+/** Paint the pattern with the given colors per slot onto a preview canvas. */
+const paintPreview = (target: HTMLCanvasElement, slotColors: string[]) => {
+  target.width = width
+  target.height = height
+  // fit a box of the figure's width and a third of the window's height, keeping the stitch ratio
+  const ratio = width / (height * aspect)
+  const w = Math.min(250, (window.innerHeight * 0.34) * ratio)
+  target.style.width = `${w}px`
+  target.style.height = `${w / ratio}px`
+  const context = getContext(target)
+  const image = context.createImageData(width, height)
+  toRgba(cells, slotColors, image.data)
+  context.putImageData(image, 0, 0)
+}
+
+const renderYarnMatch = () => {
+  const matches = currentMatches()
+  paintPreview(matchExactCanvas, threads.map((t, slot) => matches[slot]?.exact ?? t))
+  paintPreview(matchYarnCanvas, threads)
+  const swatch = (c: string) => `<span class="swatch" style="background-color:${c}"></span>`
+  matchRows.innerHTML = matches
+    .map(({ slot, exact, yarn, distance }) => {
+      if (!exact)
+        return `<li><span class="slot">${slot + 1}</span>${swatch(yarn)}<code>${yarn}</code><span class="note">transparent in the image</span></li>`
+      const same = distance < SAME_COLOR
+      const inCatalog = catalog.includes(exact)
+      return `<li><span class="slot">${slot + 1}</span>${swatch(exact)}<code>${exact}</code><span class="arrow">→</span>${swatch(yarn)}<code>${yarn}</code><span class="note">${
+        same ? 'same color' : `ΔE ${Math.round(distance * 100)}`
+      }</span><button data-slot="${slot}" ${same ? 'disabled' : ''}>${inCatalog ? 'Use' : 'Add'}</button></li>`
+    })
+    .join('')
+  matchAddAllBtn.disabled = !matches.some((m) => m.exact && m.distance >= SAME_COLOR)
+}
+
+/** Shown only when some yarn is not the image color itself. */
+const showYarnMatch = () => {
+  if (!currentMatches().some((m) => m.exact && m.distance >= SAME_COLOR)) return
+  renderYarnMatch()
+  matchModal.hidden = false
+}
+
+const closeYarnMatch = () => {
+  matchModal.hidden = true
+}
+
+/** Add the slot's image color to the catalog (unless it's there) and knit the slot with it. */
+const useExactColor = (slot: number) => {
+  const m = currentMatches()[slot]
+  if (!m?.exact || m.distance < SAME_COLOR) return
+  addYarn(m.exact)
+  threads = pickThread(threads, slot, m.exact)
+}
+
+const afterMatchChange = () => {
+  renderYarnMatch()
+  updateSelectedColor()
+  render()
+  saveState()
 }
 
 /** Move a slot to another position: same image, different slot numbers (what the machine gets). */
@@ -1138,6 +1213,22 @@ const init = () => {
     toggleColorsMenu(false)
   })
   updateColorsUI()
+  matchModal.addEventListener('click', (e) => {
+    e.stopPropagation()
+    // a click on the dimmed backdrop closes it
+    if (e.target === matchModal) closeYarnMatch()
+  })
+  matchRows.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-slot]')
+    if (!b || b.disabled) return
+    useExactColor(Number(b.dataset.slot))
+    afterMatchChange()
+  })
+  matchAddAllBtn.addEventListener('click', () => {
+    for (let slot = 0; slot < colors; slot++) useExactColor(slot)
+    afterMatchChange()
+  })
+  $('matchDoneBtn').addEventListener('click', closeYarnMatch)
   // a stroke ends wherever the button is released
   window.addEventListener('mouseup', handleCanvasMouseUp)
   updateToolUI()
@@ -1153,6 +1244,10 @@ const init = () => {
   })
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return
+    if (!matchModal.hidden) {
+      closeYarnMatch()
+      return
+    }
     toggleMachineMenu(false)
     toggleGallery(false)
     toggleBrushMenu(false)
@@ -1293,7 +1388,7 @@ const init = () => {
   window.addEventListener(
     'keydown',
     (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement) return
+      if (e.target instanceof HTMLInputElement || !matchModal.hidden) return
       const digit = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code)
       if (digit !== -1 && digit < colors) changePaletteIndex(digit)
       else if (e.code === 'KeyP') setTool('pencil')

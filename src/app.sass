@@ -338,6 +338,102 @@ $status-height: 28px
           font-size: 24px
           vertical-align: middle
 
+// yarn match dialog, over everything
+.modal
+  position: fixed
+  inset: 0
+  display: flex
+  align-items: center
+  justify-content: center
+  background: rgba(0, 0, 0, 0.7)
+  z-index: 4000
+  &[hidden]
+    display: none
+  .dialog
+    max-width: min(560px, calc(100vw - 32px))
+    max-height: calc(100vh - 32px)
+    overflow-y: auto
+    padding: 20px
+    box-sizing: border-box
+    background: #111
+    border: 1px solid #fafafa
+  h2
+    margin: 0 0 8px
+    font-size: 20px
+    font-weight: normal
+  .hint
+    margin: 0 0 16px
+    font-size: 15px
+    opacity: 0.7
+  .previews
+    display: flex
+    gap: 16px
+    figure
+      flex: 1
+      margin: 0
+      min-width: 0
+    canvas
+      display: block
+      margin: 0 auto
+      image-rendering: pixelated
+      border: 1px solid #333
+    figcaption
+      text-align: center
+      margin-top: 6px
+      font-size: 14px
+      opacity: 0.7
+  ul
+    list-style: none
+    margin: 16px 0 0
+    padding: 0
+  li
+    display: flex
+    align-items: center
+    gap: 8px
+    height: 44px
+    font-size: 15px
+    & + li
+      border-top: 1px solid #333
+    .slot
+      width: 16px
+      opacity: 0.7
+    .swatch
+      flex: none
+      width: 28px
+      height: 28px
+      border: 1px solid #fafafa
+      box-sizing: border-box
+    code
+      width: 64px
+      font: inherit
+    .arrow
+      opacity: 0.5
+    .note
+      flex: 1
+      opacity: 0.7
+      white-space: nowrap
+  button
+    height: 36px
+    padding: 0 12px
+    border: 1px solid #fafafa
+    background: #111
+    color: #fafafa
+    font: 15px Inconsolata
+    cursor: pointer
+    &:hover:not(:disabled)
+      background: #333
+    &:disabled
+      opacity: 0.4
+      cursor: default
+  .actions
+    display: flex
+    justify-content: flex-end
+    gap: 8px
+    margin-top: 16px
+    #matchDoneBtn
+      background: #fafafa
+      color: #111
+
 // fixed width, such that a square pattern at the default 1.5 ratio fills the height between the
 // title and the status bar; the height comes from aspect-ratio (layoutCanvas)
 $canvas-top: 48px

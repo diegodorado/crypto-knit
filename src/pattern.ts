@@ -437,6 +437,28 @@ export function threadsForColors(imageColors: ImageColors, catalog: string[] = D
  * background), then by use. Each slot gets the nearest catalog yarn not already taken; the slots
  * past `colors` get spare yarns.
  */
+/** OKLab distance below which a yarn counts as the image color itself. */
+export const SAME_COLOR = 0.02
+
+export interface YarnMatch {
+  slot: number
+  /** The image color behind the slot, as hex; null for a slot without one (transparent). */
+  exact: string | null
+  /** The slot's yarn. */
+  yarn: string
+  /** OKLab distance between the two (0 without an image color). */
+  distance: number
+}
+
+/** How well each used slot's yarn matches its image color, for the first `colors` slots. */
+export function yarnMatches(imageColors: ImageColors, threads: string[], colors: number): YarnMatch[] {
+  return threads.slice(0, colors).map((yarn, slot) => {
+    const c = imageColors[slot]
+    if (!c) return { slot, exact: null, yarn, distance: 0 }
+    return { slot, exact: oklabToHex(c), yarn, distance: oklabDistance(c, hexToOklab(yarn)) }
+  })
+}
+
 export function indexImage(
   rgba: Uint8ClampedArray | Uint8Array,
   width: number,

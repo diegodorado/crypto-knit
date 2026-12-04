@@ -130,6 +130,26 @@
         </div>
       </div>
     </main>
+    <!-- after an import: the image's colors next to the nearest yarns, with a way to add them -->
+    <div id="matchModal" class="modal" hidden>
+      <div class="dialog" role="dialog" aria-labelledby="matchTitle">
+        <h2 id="matchTitle">Yarn colors</h2>
+        <p class="hint">
+          Your catalog doesn't have every color of the image, so the nearest yarns are used.
+          Add a color to the catalog to knit it as it is.
+        </p>
+        <div class="previews">
+          <figure><canvas id="matchExactCanvas"></canvas><figcaption>Best fit: the image's colors</figcaption></figure>
+          <figure><canvas id="matchYarnCanvas"></canvas><figcaption>Best match: your yarns</figcaption></figure>
+        </div>
+        <ul id="matchRows"></ul>
+        <div class="actions">
+          <button id="matchAddAllBtn">Add all to catalog</button>
+          <button id="matchDoneBtn">Done</button>
+        </div>
+      </div>
+    </div>
+
     <footer id="statusBar">
       <span id="status"></span>
       <span id="patternInfo"></span>

@@ -42,6 +42,12 @@ The eyes come out well, but the cropping is not right yet.
 - [ ] Add skin-tone yarns to the default catalog. Faces currently map to pinks and reds.
 - [ ] Knitting limits per machine: colors per row, float length.
 
+### Deploy
+
+- [ ] Move hosting to Netlify and change the deploy (the current host's nginx cache served a stale
+      page after uploads; `public/.htaccess` works around it, but the old entries had to be
+      cleared by hand). Drop `yarn upload` / the FTP credentials once moved.
+
 ### Machines
 
 - [ ] Passap: the message sent to the machine starts with a fixed `4` (`src/machines/passap.ts`).
