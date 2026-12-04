@@ -18,3 +18,26 @@ yarn start   # dev server
 yarn test    # floppy emulator against a simulated knitting machine
 yarn build
 ```
+
+## TODO
+
+### Portrait mode (photo → pixel art)
+
+The first version (`src/portrait.ts`, `src/portrait-detect.ts`) runs in the browser:
+1. MediaPipe finds the face and cuts out the person.
+2. The frame is set around the face.
+3. Contrast is boosted and the image is sharpened.
+4. Four colors are picked, weighted toward the face.
+5. Single stray stitches are cleaned up.
+
+The eyes come out well, but the cropping is not right yet.
+
+- [ ] Discuss the image processing pipeline: which steps to keep, in which order, and which
+      to make tunable.
+- [ ] Fix the head-and-shoulders crop: how much hair, shoulders and side margin to keep, and
+      how tight photos are handled.
+- [ ] Build a corpus of input/output examples (photos and hand-made pixel art) to tune the
+      pipeline against, and maybe to fine-tune a model later.
+- [ ] Line art and engravings: the face detector misses them.
+- [ ] Add skin-tone yarns to the default catalog. Faces currently map to pinks and reds.
+- [ ] Knitting limits per machine: colors per row, float length.

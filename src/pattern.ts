@@ -323,29 +323,81 @@ export type ImageColors = (Oklab | null)[]
 
 const ALPHA_CUTOFF = 128
 
-/** Each pixel to the slot with the nearest image color; transparent pixels to slot 0. */
-export function cellsFromImage(rgba: Uint8ClampedArray | Uint8Array, imageColors: ImageColors): Uint8Array {
+/**
+ * Each pixel to the slot with the nearest image color; transparent pixels to slot 0. Pixels
+ * marked in `foreground` never get slot 0 (a portrait's skin highlights are not background).
+ */
+export function cellsFromImage(
+  rgba: Uint8ClampedArray | Uint8Array,
+  imageColors: ImageColors,
+  foreground?: Uint8Array
+): Uint8Array {
   const cells = new Uint8Array(rgba.length / 4)
   const slots = imageColors.flatMap((c, slot) => (c ? [{ c, slot }] : []))
   if (!slots.length) return cells
-  const memo = new Map<number, number>()
+  const nonZero = slots.filter((s) => s.slot !== 0)
+  const memo = [new Map<number, number>(), new Map<number, number>()]
   for (let i = 0; i < cells.length; i++) {
     const p = i * 4
     if (rgba[p + 3] < ALPHA_CUTOFF) continue
+    const fg = foreground?.[i] && nonZero.length ? 1 : 0
     const key = (rgba[p] << 16) | (rgba[p + 1] << 8) | rgba[p + 2]
-    let slot = memo.get(key)
+    let slot = memo[fg].get(key)
     if (slot === undefined) {
       const lab = rgbToOklab(rgba[p], rgba[p + 1], rgba[p + 2])
       let best = Infinity
-      for (const s of slots) {
+      for (const s of fg ? nonZero : slots) {
         const d = oklabDistance(lab, s.c)
         if (d < best) [best, slot] = [d, s.slot]
       }
-      memo.set(key, slot!)
+      memo[fg].set(key, slot!)
     }
     cells[i] = slot!
   }
   return cells
+}
+
+const toHex = (r: number, g: number, b: number) =>
+  `#${[r, g, b].map((v) => Math.round(Math.min(255, Math.max(0, v))).toString(16).padStart(2, '0')).join('')}`
+
+/** sRGB hex from OKLab (the inverse of rgbToOklab), clamped to the sRGB gamut. */
+export function oklabToHex({ L, a, b }: Oklab) {
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3
+  const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3
+  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3
+  const lin = [
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+  ]
+  const gamma = (c: number) => 255 * (c <= 0.0031308 ? 12.92 * c : 1.055 * Math.max(0, c) ** (1 / 2.4) - 0.055)
+  return toHex(gamma(lin[0]), gamma(lin[1]), gamma(lin[2]))
+}
+
+/**
+ * A yarn for each slot: the nearest catalog yarn to its image color, each yarn used once, in slot
+ * order. Slots without a color (and a catalog too small) get the remaining yarns.
+ */
+export function threadsForColors(imageColors: ImageColors, catalog: string[] = DEFAULT_CATALOG): string[] {
+  const threads = new Array<string | null>(SLOTS).fill(null)
+  const taken = new Set<string>()
+  imageColors.forEach((target, slot) => {
+    if (!target) return
+    let best: string | null = null
+    let bestDistance = Infinity
+    for (const t of catalog) {
+      if (taken.has(t)) continue
+      const d = oklabDistance(target, hexToOklab(t))
+      if (d < bestDistance) [best, bestDistance] = [t, d]
+    }
+    // a catalog smaller than the colors found: keep the image color itself
+    best ??= oklabToHex(target)
+    threads[slot] = best
+    taken.add(best)
+  })
+  const free = [...catalog, ...DEFAULT_CATALOG].filter((t, i, a) => a.indexOf(t) === i && !taken.has(t))
+  for (let s = 0; s < SLOTS; s++) if (threads[s] === null) threads[s] = free.shift()!
+  return threads as string[]
 }
 
 export function indexImage(
@@ -382,27 +434,7 @@ export function indexImage(
   // pixels go to the nearest image color, the same rule as when redrawing at another size
   cells.set(cellsFromImage(rgba, imageColors))
 
-  // nearest free thread per slot, in slot order
-  const threads = new Array<string | null>(SLOTS).fill(null)
-  const taken = new Set<string>()
-  order.forEach((ind, k) => {
-    const c = q.plte[ind].est.rgba as number
-    const target = rgbToOklab(c & 255, (c >>> 8) & 255, (c >>> 16) & 255)
-    let best: string | null = null
-    let bestDistance = Infinity
-    for (const t of catalog) {
-      if (taken.has(t)) continue
-      const d = oklabDistance(target, hexToOklab(t))
-      if (d < bestDistance) [best, bestDistance] = [t, d]
-    }
-    // a catalog smaller than the colors found: keep the image color itself
-    best ??= `#${[c & 255, (c >>> 8) & 255, (c >>> 16) & 255].map((v) => v.toString(16).padStart(2, '0')).join('')}`
-    threads[first + k] = best
-    taken.add(best)
-  })
-  // unused slots (and the transparent one) get the remaining yarns
-  const free = [...catalog, ...DEFAULT_CATALOG].filter((t, i, a) => a.indexOf(t) === i && !taken.has(t))
-  for (let s = 0; s < SLOTS; s++) if (threads[s] === null) threads[s] = free.shift()!
+  const threads = threadsForColors(imageColors, catalog)
 
-  return { width, height, aspect: DEFAULT_ASPECT, cells, threads: threads as string[], imageColors }
+  return { width, height, aspect: DEFAULT_ASPECT, cells, threads, imageColors }
 }

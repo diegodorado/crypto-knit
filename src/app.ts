@@ -1,6 +1,7 @@
 import knitShader from './knit.frag?raw'
-import { type Hsv, hexToHsv, hsvToHex } from './color.ts'
+import { type Hsv, hexToHsv, hsvToHex, rgbToOklab } from './color.ts'
 import { type GalleryImage, loadGallery } from './gallery.ts'
+import { type Point, despeckle, keepAround, portraitPalette } from './portrait.ts'
 import './app.sass'
 import { Passap } from './machines/passap.ts'
 import { Brother, BROTHER_MODELS } from './machines/brother.ts'
@@ -26,6 +27,7 @@ import {
   stamp,
   strokeLine,
   cellsFromImage,
+  threadsForColors,
   decodeState,
   encodeState,
   moveSlot,
@@ -296,21 +298,34 @@ const handleCanvasMouseLeave = () => {
  * The last imported image, kept until the first stroke so resizing redraws it at the new size
  * instead of resampling the cells (no detail lost going down and back up).
  */
-let importedImage: { image: HTMLImageElement; colors: ImageColors; crop: Crop; pixelated: boolean } | null = null
+let importedImage: {
+  image: HTMLImageElement | HTMLCanvasElement
+  colors: ImageColors
+  crop: Crop
+  pixelated: boolean
+  /** A prepared portrait: knitting cleanup after each redraw, keeping the eyes and mouth. */
+  portrait?: { features: Point[]; mask: HTMLCanvasElement }
+} | null = null
 
 /**
  * The image, cropped (percent per edge), scaled to w x h, as RGBA. Pixel art scales with nearest
  * neighbor so its pixels stay crisp; anything else is smoothed.
  */
-const rasterize = (image: HTMLImageElement, w: number, h: number, crop: Crop = NO_CROP, pixelated = false) => {
+const rasterize = (
+  image: HTMLImageElement | HTMLCanvasElement,
+  w: number,
+  h: number,
+  crop: Crop = NO_CROP,
+  pixelated = false
+) => {
   const tmp = document.createElement('canvas')
   tmp.width = w
   tmp.height = h
   const tmpCtx = getContext(tmp)
   tmpCtx.imageSmoothingEnabled = !pixelated
   tmpCtx.imageSmoothingQuality = 'high'
-  const iw = image.naturalWidth
-  const ih = image.naturalHeight
+  const iw = image instanceof HTMLImageElement ? image.naturalWidth : image.width
+  const ih = image instanceof HTMLImageElement ? image.naturalHeight : image.height
   const sx = (iw * crop.left) / 100
   const sy = (ih * crop.top) / 100
   const sw = (iw * (100 - crop.left - crop.right)) / 100
@@ -337,6 +352,65 @@ const importImage = (src: string, name: string, done?: () => void, pixelated = f
   }
   img.onerror = () => setStatus(`Could not load ${name}`, 'error')
   img.src = src
+}
+
+/** Eye/nose/mouth points moved into pattern coordinates through a crop (percent per edge). */
+const featuresIn = (features: Point[], crop: Crop) =>
+  features.map((p) => ({
+    x: (p.x - crop.left / 100) / (1 - (crop.left + crop.right) / 100),
+    y: (p.y - crop.top / 100) / (1 - (crop.top + crop.bottom) / 100),
+  }))
+
+/** A held portrait's cells at w x h: nearest palette color, then lone stitches cleaned up. */
+const portraitCells = (w: number, h: number) => {
+  const held = importedImage!
+  const portrait = held.portrait!
+  const alpha = rasterize(portrait.mask, w, h, held.crop)
+  const person = Uint8Array.from({ length: w * h }, (_, i) => +(alpha[i * 4 + 3] >= 128))
+  const cells = cellsFromImage(rasterize(held.image, w, h, held.crop), held.colors, person)
+  return despeckle(cells, w, h, keepAround(featuresIn(portrait.features, held.crop), w, h))
+}
+
+const portraitPicker = $<HTMLInputElement>('portraitPicker')
+
+/** Photo of a face: cut out, framed, sharpened, 4 colors chosen for the face, cleaned up. */
+const handlePortraitChange = () => {
+  const [file] = portraitPicker.files ?? []
+  portraitPicker.value = ''
+  if (!file) return
+  const url = URL.createObjectURL(file)
+  const img = new Image()
+  img.onload = async () => {
+    URL.revokeObjectURL(url)
+    setStatus('Finding the face… (the first time downloads ~15 MB)')
+    try {
+      const { preparePortrait } = await import('./portrait-detect.ts')
+      const prepared = await preparePortrait(img, width / (height * aspect))
+      // palette from the image at stitch size; face pixels count double
+      const rgba = rasterize(prepared.image, width, height)
+      const alpha = rasterize(prepared.mask, width, height)
+      const { face } = prepared
+      const weight = Float32Array.from({ length: width * height }, (_, i) => {
+        const x = (i % width) / width
+        const y = Math.floor(i / width) / height
+        const inFace = x >= face.x && x < face.x + face.w && y >= face.y && y < face.y + face.h
+        return (alpha[i * 4 + 3] / 255) * (inFace ? 2 : 1)
+      })
+      const colors = portraitPalette(rgba, weight, rgbToOklab(255, 255, 255))
+      importedImage = { image: prepared.image, colors, crop: { ...NO_CROP }, pixelated: false, portrait: { features: prepared.features, mask: prepared.mask } }
+      cells = portraitCells(width, height)
+      threads = threadsForColors(colors, catalog)
+      updatePatternInfo()
+      updateSelectedColor()
+      render()
+      saveState()
+      setStatus(`Portrait from ${file.name}`)
+    } catch (e) {
+      setStatus(`Portrait: ${(e as Error).message}`, 'error')
+    }
+  }
+  img.onerror = () => setStatus(`Could not load ${file.name}`, 'error')
+  img.src = url
 }
 
 const handleFileChange = () => {
@@ -399,7 +473,9 @@ const setAspect = (a: number) => {
 
 /** Resize to w x h, resampling `from` (by default the current pattern). */
 const setCanvasSize = (w: number, h: number, from: Omit<Sized, 'aspect'> = { cells, width, height }) => {
-  cells = importedImage
+  cells = importedImage?.portrait
+    ? portraitCells(w, h)
+    : importedImage
     ? cellsFromImage(
         rasterize(importedImage.image, w, h, importedImage.crop, importedImage.pixelated),
         importedImage.colors
@@ -1030,6 +1106,7 @@ const init = () => {
   canvas.addEventListener('mouseleave', handleCanvasMouseLeave, false)
 
   filepicker.addEventListener('change', handleFileChange)
+  portraitPicker.addEventListener('change', handlePortraitChange)
   serialBtn.addEventListener('click', onSerialClick)
   paletteBtns.forEach(setupPaletteButton)
 
