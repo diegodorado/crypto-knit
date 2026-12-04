@@ -3,6 +3,9 @@ import DeltaE from 'delta-e'
 import { lab, rgb, color } from 'd3-color'
 import knitShader from './knit.frag?raw'
 import './app.sass'
+import { Passap } from './machines/passap.ts'
+import { Brother, BROTHER_MODELS } from './machines/brother.ts'
+import type { KnitPattern, Machine, StatusLevel } from './machines/types.ts'
 
 const hex2lab = (hex: string) => {
   const { l, a, b } = lab(hex)
@@ -66,9 +69,27 @@ const paletteConfigBtn = $('paletteConfigBtn')
 const canvasSizeBtn0 = $('canvasSizeBtn0')
 const canvasSizeSpan = $('canvasSizeSpan')
 const canvasSizeBtn1 = $('canvasSizeBtn1')
+const machineBtn = $('machineBtn')
+const machineMenu = $<HTMLUListElement>('machineMenu')
+const statusEl = $('status')
 
 // app state
-let port = null
+const setStatus = (message: string, level: StatusLevel = 'info') => {
+  if (level === 'debug') {
+    console.debug(message)
+    return
+  }
+  console.log(message)
+  statusEl.innerText = message
+  statusEl.className = level
+}
+
+const machines: Machine[] = [
+  new Passap(setStatus),
+  ...BROTHER_MODELS.map((model) => new Brother(setStatus, model)),
+]
+const findMachine = (id: string | null) => machines.find((m) => m.id === id)
+let machine: Machine = findMachine(localStorage.getItem('machine')) ?? machines[0]
 let mouseDown = false
 let paletteConfigOn = false
 let x = 0
@@ -314,7 +335,8 @@ const tryLoadState = () => {
   }
 }
 
-const sendPattern = async () => {
+// read the canvas as palette indexes (row-major, top row first)
+const getPattern = (): KnitPattern => {
   // create a 32bit palette to match image data as 32bit pixels
   const palette = getPngPalette()
   const pal32 = new Uint32Array([
@@ -331,43 +353,20 @@ const sendPattern = async () => {
   const buf32 = new Uint32Array(imageData.data.buffer)
 
   // transform from full color to indexed color
-  const indexes = buf32.map((a) => {
+  const indexes = Uint8Array.from(buf32, (a) => {
     const i = pal32.indexOf(a)
     return i !== -1 ? i : 0
   })
 
-  const needles = canvas.width
-  const rows = canvas.height
-  const pattern = indexes.join('')
-
-  const pad = (num, places) => String(num).padStart(places, ' ')
-
-  // motif is the data that is going to be streamed (as bytes)
-  // and has the following format
-  const message = `4${pad(needles, 4)}${pad(rows, 4)} ${pattern}`
-
-  const writer = port.writable.getWriter()
-  const encoder = new TextEncoder()
-  const encoded = encoder.encode(message)
-
-  const len = 8
-
-  for (let i = 0; i < encoded.length;) {
-    const chunk = encoded.slice(i, i + len)
-    //await writer.ready
-    await writer.write(chunk)
-    i += chunk.length
-
-    // const percent = Math.round((i * 100) / encoded.length)
-    // progress.children[0].style.width = `${percent}%`
-  }
-
-  // Allow the serial port to be closed later.
-  writer.releaseLock()
-
-  // progress.children[0].style.width = `0%`
+  return { width: canvas.width, height: canvas.height, indexes }
 }
 
+const updateSerialBtn = () => {
+  serialBtn.dataset.tooltip = machine.connected
+    ? `Send pattern to ${machine.name}`
+    : `Connect ${machine.name}`
+  serialBtn.classList.toggle('connected', machine.connected)
+}
 
 const onSerialClick = async () => {
   if (!navigator.serial) {
@@ -377,18 +376,21 @@ const onSerialClick = async () => {
     return
   }
 
-  // if port is already connected
-  if (port) {
-    await sendPattern()
-  } else {
-    try {
+  try {
+    if (machine.connected) {
+      await machine.send(getPattern())
+    } else {
       // request the serial port
-      const port = await navigator.serial.requestPort()
-      await connectSerial(port)
-    } catch (e) {
-      console.log(e)
+      const port = await navigator.serial.requestPort({
+        filters: machine.portFilters,
+      })
+      await machine.connect(port)
     }
+  } catch (e) {
+    console.log(e)
+    setStatus(e instanceof Error ? e.message : String(e), 'error')
   }
+  updateSerialBtn()
 }
 
 const tryConnectSerial = async () => {
@@ -397,40 +399,39 @@ const tryConnectSerial = async () => {
   // try to connect to the first non failing serial port allowed
   for (let i = 0; i < ports.length; i++) {
     try {
-      await connectSerial(ports[i])
+      await machine.connect(ports[i])
       // exit if connected succesfully
-      return
+      break
     } catch (e) {
       // silently ignore
     }
   }
+  updateSerialBtn()
 }
 
-/*
-navigator.serial.addEventListener('connect', (e) => {
-  console.log(e);
-  // Connect to `e.target` or add it to a list of available ports.
-});
-
-navigator.serial.addEventListener('disconnect', (e) => {
-  console.log(e);
-  // Remove `e.target` from the list of available ports.
-});
-*/
-
-const connectSerial = async (_port) => {
-  const options = {
-    baudRate: 1200,
-    parity: 'even',
-    stopBits: 1,
-    dataBits: 8,
+const updateMachineUI = () => {
+  machineBtn.innerText = machine.shortName
+  machineBtn.dataset.tooltip = `Machine: ${machine.name}`
+  for (const li of machineMenu.children) {
+    li.classList.toggle('selected', (li as HTMLElement).dataset.id === machine.id)
   }
+}
 
-  await _port.open(options)
+const toggleMachineMenu = (open = machineMenu.hidden) => {
+  machineMenu.hidden = !open
+  machineBtn.classList.toggle('open', open)
+  if (open) machineMenu.style.top = `${machineBtn.offsetTop}px`
+}
 
-  serialBtn.innerText = 'Send Pattern'
-  // save a reference to the port
-  port = _port
+const changeMachine = async (id: string) => {
+  await machine.disconnect()
+  machine = findMachine(id) ?? machines[0]
+  localStorage.setItem('machine', machine.id)
+  updateMachineUI()
+  setStatus(`${machine.name} selected`)
+  updateSerialBtn()
+  // reopen the previously allowed port with the new machine's settings
+  if (navigator.serial) await tryConnectSerial()
 }
 
 const changePaletteIndex = (i) => {
@@ -497,6 +498,31 @@ const onIncreaseCanvasSize = () => {
 }
 
 const init = () => {
+  // machine selection
+  machineMenu.innerHTML = machines
+    .map(
+      (m) =>
+        `<li role="menuitem" data-id="${m.id}"><span class="short">${m.shortName}</span>${m.name}</li>`
+    )
+    .join('')
+  updateMachineUI()
+  machineBtn.addEventListener('click', (e) => {
+    e.stopPropagation()
+    toggleMachineMenu()
+  })
+  machineMenu.addEventListener('click', (e) => {
+    e.stopPropagation()
+    const li = (e.target as HTMLElement).closest('li')
+    if (!li) return
+    toggleMachineMenu(false)
+    if (li.dataset.id !== machine.id) changeMachine(li.dataset.id!)
+  })
+  document.addEventListener('click', () => toggleMachineMenu(false))
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') toggleMachineMenu(false)
+  })
+  updateSerialBtn()
+
   if (navigator.serial) {
     tryConnectSerial()
   }

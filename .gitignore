@@ -3,3 +3,6 @@ dist
 .yarn
 
 .env
+
+# local reference material, not committed
+data/

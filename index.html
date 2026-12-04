@@ -25,6 +25,7 @@
     <main>
       <div id="app">
         <h1>Crypto-Knit</h1>
+        <div id="status"></div>
         <div id="progress"></div>
 
         <div id="canvasWrapper">
@@ -33,9 +34,11 @@
               <i class="las la-file-upload"></i>
             </label>
             <input id="filepicker" type="file" accept="image/png, image/jpeg" />
-            <button id="serialBtn" title="Serial">
+            <button id="machineBtn" class="machineBtn" data-tooltip="Machine"></button>
+            <button id="serialBtn" data-tooltip="Serial">
               <i class="las la-plug"></i>
             </button>
+            <ul id="machineMenu" class="dropdown" role="menu" hidden></ul>
             <br />
             <button class="palette" id="paletteBtn0"></button>
             <button class="palette" id="paletteBtn1"></button>
