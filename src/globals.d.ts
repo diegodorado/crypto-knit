@@ -2,7 +2,7 @@ export { }
 
 declare global {
   class GlslCanvas {
-    constructor(canvas: HTMLCanvasElement)
+    constructor(canvas: HTMLCanvasElement, contextOptions?: WebGLContextAttributes)
 
     load(fragSource: string): void
     load(fragSource: string, vertSource: string): void

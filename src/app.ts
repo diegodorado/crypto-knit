@@ -56,9 +56,13 @@ const glslCanvas = $<HTMLCanvasElement>('glslCanvas')
 const cursor = $('cursor')
 const ctx = getContext(canvas)
 
-const glslViewer = new GlslCanvas(glslCanvas)
+// preserveDrawingBuffer lets the export read back the rendered frame
+const glslViewer = new GlslCanvas(glslCanvas, { preserveDrawingBuffer: true })
 const filepicker = $<HTMLInputElement>('filepicker')
 const serialBtn = $('serialBtn')
+const downloadBtn = $('downloadBtn')
+const exportBtn = $('exportBtn')
+const shareBtn = $('shareBtn')
 const paletteBtns = [
   $('paletteBtn0'),
   $('paletteBtn1'),
@@ -308,8 +312,11 @@ const updateTextureUniform = () => {
   glslViewer.setUniform('u_tex0', dataUrl)
 }
 
+// state in the url hash: `#<thread indexes>.<base64 png>`
 const saveStateDelayed = () => {
-  // TODO: save metadata along with img
+  if (saveId) clearTimeout(saveId)
+  saveId = null
+  if (paletteConfigOn) return
   const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height)
   const data = UPNG.encode(
     [imageData.data.buffer],
@@ -320,19 +327,53 @@ const saveStateDelayed = () => {
   const str = btoa(String.fromCharCode(...new Uint8Array(data)))
 
   // push the state
-  window.history.pushState(null, null, `#${str}`)
+  window.history.replaceState(null, '', `#${threadIndexes.join('')}.${str}`)
 }
 
 const tryLoadState = () => {
-  return
-  // TODO: load metadata along with img
-  const parts = location.hash.split('#')
-  if (parts.length === 2) {
-    const str = parts[1]
-    const data = base64ToArrayBuffer(str)
-    const img = UPNG.decode(data)
-    loadIndexedImage(img)
+  const match = location.hash.match(/^#(\d{4})\.(.+)$/)
+  if (!match) return
+  try {
+    const threads = [...match[1]].map(Number)
+    const img = UPNG.decode(base64ToArrayBuffer(match[2]))
+    const sizeIndex = CANVAS_SIZES.indexOf(img.width)
+    if (sizeIndex === -1 || img.width !== img.height) throw new Error(`unsupported size ${img.width}x${img.height}`)
+    if (threads.some((t) => t >= THREAD_COLORS.length)) throw new Error('unknown thread color')
+    threads.forEach((t, i) => (threadIndexes[i] = t))
+    changeCanvasSize(sizeIndex)
+    // the png colors are already the thread colors
+    const imageData = ctx.getImageData(0, 0, img.width, img.height)
+    imageData.data.set(new Uint8Array(UPNG.toRGBA8(img)[0]))
+    ctx.putImageData(imageData, 0, 0)
+    updateTextureUniform()
+    updateSelectedColor()
+  } catch (e) {
+    setStatus(`Could not load the shared pattern: ${(e as Error).message}`, 'warn')
   }
+}
+
+const downloadDataUrl = (filename: string, url: string) => {
+  const link = document.createElement('a')
+  link.download = filename
+  link.href = url
+  link.click()
+}
+
+const onDownloadClick = () => downloadDataUrl('pattern.png', canvas.toDataURL())
+
+const onExportClick = () =>
+  downloadDataUrl('knit.jpg', glslCanvas.toDataURL('image/jpeg', 1.0))
+
+const onShareClick = async () => {
+  saveStateDelayed()
+  const label = shareBtn.dataset.tooltip
+  try {
+    await navigator.clipboard.writeText(location.href)
+    shareBtn.dataset.tooltip = 'Link copied!'
+  } catch {
+    shareBtn.dataset.tooltip = 'Could not copy the link'
+  }
+  setTimeout(() => (shareBtn.dataset.tooltip = label), 1500)
 }
 
 // read the canvas as palette indexes (row-major, top row first)
@@ -482,18 +523,21 @@ const togglePaletteConfig = () => {
     updateTextureUniform()
     updateSelectedColor()
     app.classList.remove('paletteConfigOn')
+    saveState()
   }
 }
 
 const onDecreaseCanvasSize = () => {
   if (canvasSizeIndex > 0) {
     changeCanvasSize(canvasSizeIndex - 1)
+    saveState()
   }
 }
 
 const onIncreaseCanvasSize = () => {
   if (canvasSizeIndex < CANVAS_SIZES.length - 1) {
     changeCanvasSize(canvasSizeIndex + 1)
+    saveState()
   }
 }
 
@@ -550,6 +594,9 @@ const init = () => {
 
   filepicker.addEventListener('change', handleFileChange)
   serialBtn.addEventListener('click', onSerialClick)
+  downloadBtn.addEventListener('click', onDownloadClick)
+  exportBtn.addEventListener('click', onExportClick)
+  shareBtn.addEventListener('click', onShareClick)
   paletteBtns.map((btn, i) => {
     btn.addEventListener('click', () => {
       changePaletteIndex(i)

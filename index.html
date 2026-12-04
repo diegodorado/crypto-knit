@@ -30,10 +30,19 @@
 
         <div id="canvasWrapper">
           <div id="toolbar">
-            <label for="filepicker" id="filepicker-label">
+            <label for="filepicker" id="filepicker-label" data-tooltip="Load image">
               <i class="las la-file-upload"></i>
             </label>
             <input id="filepicker" type="file" accept="image/png, image/jpeg" />
+            <button id="downloadBtn" data-tooltip="Download pattern (PNG)">
+              <i class="las la-save"></i>
+            </button>
+            <button id="exportBtn" data-tooltip="Export knit preview (JPG)">
+              <i class="las la-download"></i>
+            </button>
+            <button id="shareBtn" data-tooltip="Copy share link">
+              <i class="las la-share"></i>
+            </button>
             <button id="machineBtn" class="machineBtn" data-tooltip="Machine"></button>
             <button id="serialBtn" data-tooltip="Serial">
               <i class="las la-plug"></i>
