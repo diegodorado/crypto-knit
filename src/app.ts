@@ -7,7 +7,6 @@ import {
   DEFAULT_THREADS,
   THREAD_COLORS,
   pickThread,
-  threadRgb,
   decodeState,
   encodeState,
   indexImage,
@@ -56,12 +55,8 @@ const paletteBtns = [
   $('paletteBtn2'),
   $('paletteBtn3'),
 ]
-const paletteConfigBtn = $('paletteConfigBtn')
 const threadPicker = $('threadPicker')
 const threadSwatches = $('threadSwatches')
-const pickerActions = $('pickerActions')
-const pickerOkBtn = $('pickerOkBtn')
-const pickerCancelBtn = $('pickerCancelBtn')
 const canvasSizeBtn0 = $('canvasSizeBtn0')
 const canvasSizeSpan = $('canvasSizeSpan')
 const canvasSizeBtn1 = $('canvasSizeBtn1')
@@ -356,19 +351,15 @@ const updateSelectedColor = () => {
   updateThreadPicker()
 }
 
-// --- thread picker: a column of every thread color, left of the toolbar
+// --- thread picker: a grid of every thread color, left of the palette slot being changed.
+// Hovering a color previews it (swapping with the slot that uses it, if any), clicking keeps it.
 
 const updateThreadPicker = () => {
   if (threadPicker.hidden) return
-  const shown = shownThreads()
+  const current = shownThreads()[paletteIndex]
   for (const swatch of threadSwatches.children as HTMLCollectionOf<HTMLElement>) {
-    const thread = Number(swatch.dataset.thread)
-    const slot = shown.indexOf(thread)
-    swatch.classList.toggle('selected', slot === paletteIndex)
-    // which slot uses this color, if any
-    swatch.innerText = slot === -1 ? '' : `${slot + 1}`
+    swatch.classList.toggle('selected', Number(swatch.dataset.thread) === current)
   }
-  pickerActions.hidden = previewThreads === null
 }
 
 const setPreview = (next: number[] | null) => {
@@ -377,25 +368,62 @@ const setPreview = (next: number[] | null) => {
   render()
 }
 
-const onSwatchClick = (thread: number) => setPreview(pickThread(threads, paletteIndex, thread))
-
-const toggleThreadPicker = (open = threadPicker.hidden) => {
-  if (!open && previewThreads) setPreview(null)
-  threadPicker.hidden = !open
-  paletteConfigBtn.classList.toggle('open', open)
-  if (open) {
-    updateThreadPicker()
-  }
+const openThreadPicker = (slot: number) => {
+  changePaletteIndex(slot)
+  threadPicker.hidden = false
+  threadPicker.style.top = `${paletteBtns[slot].offsetTop}px`
+  paletteBtns.forEach((btn, i) => btn.classList.toggle('open', i === slot))
+  updateThreadPicker()
 }
 
-const confirmPreview = () => {
-  if (previewThreads) {
-    threads = previewThreads
-    previewThreads = null
+const closeThreadPicker = () => {
+  if (threadPicker.hidden) return
+  threadPicker.hidden = true
+  paletteBtns.forEach((btn) => btn.classList.remove('open'))
+  if (previewThreads) setPreview(null)
+}
+
+const pickThreadColor = (thread: number) => {
+  const next = pickThread(threads, paletteIndex, thread)
+  previewThreads = null
+  if (next.some((t, i) => t !== threads[i])) {
+    threads = next
     saveState()
   }
-  toggleThreadPicker(false)
+  closeThreadPicker()
   updateSelectedColor()
+  render()
+}
+
+const LONG_PRESS_MS = 500
+
+/** Right click or long press on a palette slot opens the picker for it. */
+const setupPaletteButton = (btn: HTMLElement, slot: number) => {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let longPressed = false
+  btn.addEventListener('click', (e) => {
+    if (longPressed) {
+      // the click that ends a long press
+      longPressed = false
+      e.stopPropagation()
+      return
+    }
+    changePaletteIndex(slot)
+  })
+  btn.addEventListener('contextmenu', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    openThreadPicker(slot)
+  })
+  btn.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse') return
+    timer = setTimeout(() => {
+      longPressed = true
+      openThreadPicker(slot)
+    }, LONG_PRESS_MS)
+  })
+  for (const type of ['pointerup', 'pointercancel', 'pointerleave'])
+    btn.addEventListener(type, () => clearTimeout(timer))
 }
 
 const onDecreaseCanvasSize = () => {
@@ -434,11 +462,14 @@ const init = () => {
     toggleMachineMenu(false)
     if (li.dataset.id !== machine.id) changeMachine(li.dataset.id!)
   })
-  document.addEventListener('click', () => toggleMachineMenu(false))
+  document.addEventListener('click', () => {
+    toggleMachineMenu(false)
+    closeThreadPicker()
+  })
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return
     toggleMachineMenu(false)
-    toggleThreadPicker(false)
+    closeThreadPicker()
   })
   updateSerialBtn()
 
@@ -467,27 +498,25 @@ const init = () => {
   downloadBtn.addEventListener('click', onDownloadClick)
   exportBtn.addEventListener('click', onExportClick)
   shareBtn.addEventListener('click', onShareClick)
-  paletteBtns.map((btn, i) => {
-    btn.addEventListener('click', () => {
-      changePaletteIndex(i)
-    })
-  })
+  paletteBtns.forEach(setupPaletteButton)
 
   threadSwatches.innerHTML = THREAD_COLORS.map(
-    (c, i) => {
-      // slot number in a color readable on the swatch
-      const [r, g, b] = threadRgb(i)
-      const text = 0.299 * r + 0.587 * g + 0.114 * b > 128 ? '#111' : '#fafafa'
-      return `<button class="swatch" data-thread="${i}" style="background-color:${c};color:${text}"></button>`
-    }
+    (c, i) => `<button class="swatch" data-thread="${i}" style="background-color:${c}"></button>`
   ).join('')
-  threadSwatches.addEventListener('click', (e) => {
+  const swatchThread = (e: Event) => {
     const swatch = (e.target as HTMLElement).closest<HTMLElement>('.swatch')
-    if (swatch) onSwatchClick(Number(swatch.dataset.thread))
+    return swatch ? Number(swatch.dataset.thread) : null
+  }
+  threadSwatches.addEventListener('click', (e) => {
+    e.stopPropagation()
+    const thread = swatchThread(e)
+    if (thread !== null) pickThreadColor(thread)
   })
-  paletteConfigBtn.addEventListener('click', () => toggleThreadPicker())
-  pickerOkBtn.addEventListener('click', confirmPreview)
-  pickerCancelBtn.addEventListener('click', () => toggleThreadPicker(false))
+  threadSwatches.addEventListener('mouseover', (e) => {
+    const thread = swatchThread(e)
+    if (thread !== null) setPreview(pickThread(threads, paletteIndex, thread))
+  })
+  threadSwatches.addEventListener('mouseleave', () => setPreview(null))
 
   canvasSizeBtn0.addEventListener('click', onDecreaseCanvasSize)
   canvasSizeBtn1.addEventListener('click', onIncreaseCanvasSize)
