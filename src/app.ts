@@ -19,7 +19,11 @@ import {
   NO_CROP,
   type Crop,
   type ImageColors,
+  brushRect,
   cropCells,
+  floodFill,
+  stamp,
+  strokeLine,
   cellsFromImage,
   decodeState,
   encodeState,
@@ -168,22 +172,91 @@ const render = () => {
 
 const shownThreads = () => previewThreads ?? threads
 
+// --- drawing tools
+
+type Tool = 'pencil' | 'fill'
+const BRUSH_SIZES = [1, 2, 3, 4, 5, 6, 8]
+
+let tool: Tool = 'pencil'
+let brushSize = BRUSH_SIZES.includes(Number(localStorage.getItem('brushSize')))
+  ? Number(localStorage.getItem('brushSize'))
+  : 1
+
+const pencilBtn = $('pencilBtn')
+const fillBtn = $('fillBtn')
+const brushSizeBtn = $('brushSizeBtn')
+const brushMenu = $('brushMenu')
+
+/** The cells the current tool covers at the cursor: the pencil square, or one cell for fill. */
+const cursorRect = () => brushRect(x, y, tool === 'pencil' ? brushSize : 1, width, height)
+
+const placeCursor = () => {
+  const r = cursorRect()
+  cursor.style.left = `${canvas.offsetLeft + r.x * cellWidth}px`
+  cursor.style.top = `${canvas.offsetTop + r.y * cellHeight}px`
+  cursor.style.width = `${Math.floor(r.w * cellWidth)}px`
+  cursor.style.height = `${Math.floor(r.h * cellHeight)}px`
+}
+
+const updateToolUI = () => {
+  pencilBtn.classList.toggle('active', tool === 'pencil')
+  fillBtn.classList.toggle('active', tool === 'fill')
+  brushSizeBtn.innerText = `${brushSize}`
+  for (const b of brushMenu.children) b.classList.toggle('selected', Number((b as HTMLElement).dataset.size) === brushSize)
+  placeCursor()
+}
+
+const setTool = (t: Tool) => {
+  tool = t
+  updateToolUI()
+}
+
+const setBrushSize = (size: number) => {
+  brushSize = size
+  localStorage.setItem('brushSize', `${size}`)
+  tool = 'pencil'
+  updateToolUI()
+}
+
+const stepBrushSize = (dir: 1 | -1) => {
+  const i = clamp(BRUSH_SIZES.indexOf(brushSize) + dir, 0, BRUSH_SIZES.length - 1)
+  setBrushSize(BRUSH_SIZES[i])
+}
+
+const toggleBrushMenu = (open = brushMenu.hidden) => {
+  brushMenu.hidden = !open
+  brushSizeBtn.classList.toggle('open', open)
+  if (open) brushMenu.style.top = `${brushSizeBtn.offsetTop}px`
+}
+
 const updateCursorSize = () => {
   const { clientWidth, clientHeight, width, height } = canvas
-
   cellWidth = clientWidth / width
   cellHeight = clientHeight / height
+  placeCursor()
+}
 
-  cursor.style.width = `${Math.floor(cellWidth)}px`
-  cursor.style.height = `${Math.floor(cellHeight)}px`
+/** After a stroke or fill: the cells are now the pattern, not the imported image. */
+const commitDrawing = () => {
+  if (importedImage) {
+    importedImage = null
+    updatePatternInfo()
+  }
+  render()
+  saveState()
 }
 
 const handleCanvasMouseDown = (ev: MouseEvent) => {
+  if (ev.button !== 0) return
   moveCursor(ev)
   // no painting while resizing: cancel would throw the strokes away
   if (sizeStart) return
+  if (tool === 'fill') {
+    if (floodFill(cells, width, height, x, y, paletteIndex)) commitDrawing()
+    return
+  }
   mouseDown = true
-  paintCell()
+  if (stamp(cells, width, height, x, y, brushSize, paletteIndex)) commitDrawing()
 }
 
 const handleCanvasMouseUp = () => {
@@ -197,13 +270,15 @@ const moveCursor = (ev: MouseEvent) => {
   if (x === newX && y === newY) return false
   x = newX
   y = newY
-  cursor.style.top = `${canvas.offsetTop + y * cellHeight}px`
-  cursor.style.left = `${canvas.offsetLeft + x * cellWidth}px`
+  placeCursor()
   return true
 }
 
 const handleCanvasMouseMove = (ev: MouseEvent) => {
-  if (moveCursor(ev) && mouseDown) paintCell()
+  const [px, py] = [x, y]
+  if (!moveCursor(ev) || !mouseDown || tool !== 'pencil') return
+  // fill in from the previous cell, the mouse may have skipped some
+  if (strokeLine(cells, width, height, px, py, x, y, brushSize, paletteIndex)) commitDrawing()
 }
 
 const handleCanvasMouseEnter = () => {
@@ -212,19 +287,6 @@ const handleCanvasMouseEnter = () => {
 
 const handleCanvasMouseLeave = () => {
   cursor.style.display = 'none'
-}
-
-const paintCell = () => {
-  const i = y * width + x
-  if (cells[i] === paletteIndex) return
-  // drawn on: from now on the cells are the pattern, not the imported image
-  if (importedImage) {
-    importedImage = null
-    updatePatternInfo()
-  }
-  cells[i] = paletteIndex
-  render()
-  saveState()
 }
 
 /**
@@ -850,8 +912,27 @@ const init = () => {
     toggleMachineMenu(false)
     if (li.dataset.id !== machine.id) changeMachine(li.dataset.id!)
   })
+  brushMenu.innerHTML = BRUSH_SIZES.map((n) => `<button data-size="${n}">${n}</button>`).join('')
+  pencilBtn.addEventListener('click', () => setTool('pencil'))
+  fillBtn.addEventListener('click', () => setTool('fill'))
+  brushSizeBtn.addEventListener('click', (e) => {
+    e.stopPropagation()
+    toggleBrushMenu()
+  })
+  brushMenu.addEventListener('click', (e) => {
+    e.stopPropagation()
+    const b = (e.target as HTMLElement).closest('button')
+    if (!b) return
+    setBrushSize(Number(b.dataset.size))
+    toggleBrushMenu(false)
+  })
+  // a stroke ends wherever the button is released
+  window.addEventListener('mouseup', handleCanvasMouseUp)
+  updateToolUI()
+
   document.addEventListener('click', () => {
     toggleMachineMenu(false)
+    toggleBrushMenu(false)
     toggleExportMenu(false)
     if (!pointerFromPicker) closeThreadPicker()
     pointerFromPicker = false
@@ -859,6 +940,7 @@ const init = () => {
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return
     toggleMachineMenu(false)
+    toggleBrushMenu(false)
     toggleExportMenu(false)
     // first Escape leaves the yarn editor, the next one closes the picker
     if (sizeStart) cancelSize()
@@ -997,6 +1079,10 @@ const init = () => {
       if (e.target instanceof HTMLInputElement) return
       const digit = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code)
       if (digit !== -1) changePaletteIndex(digit)
+      else if (e.code === 'KeyP') setTool('pencil')
+      else if (e.code === 'KeyF') setTool('fill')
+      else if (e.code === 'BracketLeft') stepBrushSize(-1)
+      else if (e.code === 'BracketRight') stepBrushSize(1)
     },
     true
   )

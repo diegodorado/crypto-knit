@@ -1,6 +1,6 @@
 // Run: yarn test
 import assert from 'node:assert/strict'
-import { DEFAULT_CATALOG as C, cellsFromImage, cropCells, decodeState, encodeState, indexImage, moveSlot, pickThread, resample, sortByHue, toRgba } from '../src/pattern.ts'
+import { DEFAULT_CATALOG as C, brushRect, cellsFromImage, cropCells, decodeState, encodeState, floodFill, indexImage, moveSlot, pickThread, resample, sortByHue, stamp, strokeLine, toRgba } from '../src/pattern.ts'
 
 const SIZES: [number, number][] = [[32, 32], [8, 8], [60, 24], [24, 60], [200, 400], [33, 17]]
 
@@ -112,6 +112,36 @@ function testPickThread() {
   assert.deepEqual(pickThread(t, 2, '#222222'), t, 'own color')
 }
 
+const grid = (cells: Uint8Array, w: number) =>
+  Array.from({ length: cells.length / w }, (_, y) => [...cells.slice(y * w, (y + 1) * w)].join('')).join('/')
+
+function testDrawingTools() {
+  // brush sizes: odd centered, even leaning up-left, clipped at the edges
+  assert.deepEqual(brushRect(5, 5, 1, 10, 10), { x: 5, y: 5, w: 1, h: 1 })
+  assert.deepEqual(brushRect(5, 5, 3, 10, 10), { x: 4, y: 4, w: 3, h: 3 })
+  assert.deepEqual(brushRect(5, 5, 2, 10, 10), { x: 5, y: 5, w: 2, h: 2 })
+  assert.deepEqual(brushRect(0, 9, 3, 10, 10), { x: 0, y: 8, w: 2, h: 2 })
+
+  const c = new Uint8Array(5 * 4)
+  assert.ok(stamp(c, 5, 4, 2, 1, 3, 1))
+  assert.equal(grid(c, 5), '01110/01110/01110/00000')
+  assert.ok(!stamp(c, 5, 4, 2, 1, 1, 1), 'nothing changed')
+
+  // a line without gaps, even when the mouse jumped
+  const line = new Uint8Array(6 * 3)
+  strokeLine(line, 6, 3, 0, 0, 5, 2, 1, 2)
+  assert.equal(grid(line, 6), '220000/002200/000022')
+
+  // fill: edge-joined same color only; the diagonal neighbor stays
+  const f = Uint8Array.from([0, 0, 1, 0, 0, 1, 1, 0, 1, 0, 0, 0].slice(0, 12))
+  // 4x3: 0010 / 0110 / 1000
+  assert.ok(floodFill(f, 4, 3, 0, 0, 3))
+  assert.equal(grid(f, 4), '3310/3110/1000')
+  assert.ok(!floodFill(f, 4, 3, 0, 0, 3), 'same color: nothing to do')
+  assert.ok(floodFill(f, 4, 3, 3, 0, 2))
+  assert.equal(grid(f, 4), '3312/3112/1222')
+}
+
 function testCropCells() {
   // 4x3, cell value = column + 1 on the middle row, 0 elsewhere... use distinct values per cell
   const cells = Uint8Array.from([1, 2, 3, 1, 2, 3, 1, 2, 3, 1, 2, 3])
@@ -152,7 +182,7 @@ function testSortByHue() {
   assert.deepEqual(sortByHue(['#123456', '#123456']), ['#123456'])
 }
 
-for (const t of [testRoundTrip, testLegacyPng, testResample, testIndexImage, testPickThread, testCropCells, testMoveSlot, testSortByHue]) {
+for (const t of [testRoundTrip, testLegacyPng, testResample, testIndexImage, testPickThread, testDrawingTools, testCropCells, testMoveSlot, testSortByHue]) {
   await t()
   console.log(`ok ${t.name}`)
 }

@@ -64,6 +64,33 @@ $status-height: 28px
   #serialBtn.connected
     color: #38ee88
 
+  // drawing tools, below the colors
+  .tool.first
+    margin-top: 16px
+  .tool.active, #brushSizeBtn.open
+    background: #fafafa
+    color: #111
+  button.brushSizeBtn
+    font-size: 18px
+    font-family: inherit
+  // pencil sizes, a row floating left of the color toolbar
+  .brushMenu
+    position: absolute
+    right: calc(100% + 8px)
+    display: flex
+    z-index: 2000
+    &[hidden]
+      display: none
+    button
+      flex: none
+      width: 48px
+      font-size: 18px
+      font-family: inherit
+      &.selected
+        background: #fafafa
+        color: #111
+        box-shadow: none
+
   #machineBtn.open, #exportBtn.open
     background: #fafafa
     color: #111

@@ -114,6 +114,69 @@ export function resample(cells: Uint8Array, fromW: number, fromH: number, toW: n
   return out
 }
 
+// --- drawing tools: each changes the cells in place and returns whether anything changed
+
+/** Top-left offset of a size x size brush centered on a cell (even sizes lean up and left). */
+const brushOffset = (size: number) => Math.floor((size - 1) / 2)
+
+/** The size x size square of cells a brush covers at (x, y), clipped to the pattern. */
+export function brushRect(x: number, y: number, size: number, width: number, height: number) {
+  const x0 = Math.max(0, x - brushOffset(size))
+  const y0 = Math.max(0, y - brushOffset(size))
+  const x1 = Math.min(width, x - brushOffset(size) + size)
+  const y1 = Math.min(height, y - brushOffset(size) + size)
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+}
+
+/** Paint a size x size square centered on (x, y). */
+export function stamp(cells: Uint8Array, width: number, height: number, x: number, y: number, size: number, slot: number) {
+  const r = brushRect(x, y, size, width, height)
+  let changed = false
+  for (let j = r.y; j < r.y + r.h; j++)
+    for (let i = r.x; i < r.x + r.w; i++) {
+      const k = j * width + i
+      if (cells[k] !== slot) {
+        cells[k] = slot
+        changed = true
+      }
+    }
+  return changed
+}
+
+/** Stamp along the straight line from (x0, y0) to (x1, y1), so fast strokes have no gaps. */
+export function strokeLine(
+  cells: Uint8Array, width: number, height: number,
+  x0: number, y0: number, x1: number, y1: number, size: number, slot: number
+) {
+  const steps = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0))
+  let changed = false
+  for (let t = 0; t <= steps; t++) {
+    const x = steps ? Math.round(x0 + ((x1 - x0) * t) / steps) : x0
+    const y = steps ? Math.round(y0 + ((y1 - y0) * t) / steps) : y0
+    if (stamp(cells, width, height, x, y, size, slot)) changed = true
+  }
+  return changed
+}
+
+/** Fill the area of same-slot cells around (x, y), joined edge to edge (not diagonally). */
+export function floodFill(cells: Uint8Array, width: number, height: number, x: number, y: number, slot: number) {
+  const target = cells[y * width + x]
+  if (target === slot) return false
+  const stack = [y * width + x]
+  cells[y * width + x] = slot
+  while (stack.length) {
+    const k = stack.pop()!
+    const cx = k % width
+    const next = [cx > 0 ? k - 1 : -1, cx < width - 1 ? k + 1 : -1, k - width, k + width]
+    for (const n of next)
+      if (n >= 0 && n < width * height && cells[n] === target) {
+        cells[n] = slot
+        stack.push(n)
+      }
+  }
+  return true
+}
+
 /** Amount cut from each edge. */
 export interface Crop {
   top: number
