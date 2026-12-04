@@ -1,6 +1,6 @@
 // Run: yarn test
 import assert from 'node:assert/strict'
-import { decodeState, encodeState, indexImage, resample, threadRgb, toRgba } from '../src/pattern.ts'
+import { decodeState, encodeState, indexImage, pickThread, resample, threadRgb, toRgba } from '../src/pattern.ts'
 
 const SIZES = [32, 48, 64, 96, 128]
 
@@ -66,7 +66,13 @@ function testIndexImage() {
   assert.deepEqual(threadRgb(opaque.threads[opaque.cells[20]]), threadRgb(3))
 }
 
-for (const t of [testRoundTrip, testLegacyPng, testResample, testIndexImage]) {
+function testPickThread() {
+  assert.deepEqual(pickThread([0, 1, 2, 3], 1, 6), [0, 6, 2, 3], 'free color')
+  assert.deepEqual(pickThread([0, 1, 2, 3], 1, 3), [0, 3, 2, 1], 'color in use: swap')
+  assert.deepEqual(pickThread([0, 1, 2, 3], 2, 2), [0, 1, 2, 3], 'own color')
+}
+
+for (const t of [testRoundTrip, testLegacyPng, testResample, testIndexImage, testPickThread]) {
   await t()
   console.log(`ok ${t.name}`)
 }

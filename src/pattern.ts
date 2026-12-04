@@ -32,6 +32,18 @@ export interface PatternState {
   threads: number[]
 }
 
+/**
+ * Give `slot` the thread `thread`. If another slot already uses it, the two slots swap
+ * threads, so every slot keeps a distinct color.
+ */
+export function pickThread(threads: number[], slot: number, thread: number): number[] {
+  const out = [...threads]
+  const other = out.indexOf(thread)
+  if (other !== -1) out[other] = out[slot]
+  out[slot] = thread
+  return out
+}
+
 export const threadRgb = (thread: number) => {
   const { r, g, b } = rgb(THREAD_COLORS[thread])
   return [r, g, b] as const

@@ -53,9 +53,20 @@
             <button class="palette" id="paletteBtn1"></button>
             <button class="palette" id="paletteBtn2"></button>
             <button class="palette" id="paletteBtn3"></button>
-            <button id="paletteConfigBtn" title="Edit Palette">
+            <button id="paletteConfigBtn" data-tooltip="Thread colors">
               <i class="las la-pen"></i>
             </button>
+            <div id="threadPicker" class="picker" hidden>
+              <div id="threadSwatches"></div>
+              <div id="pickerActions" hidden>
+                <button id="pickerOkBtn" data-tooltip="Apply">
+                  <i class="las la-check"></i>
+                </button>
+                <button id="pickerCancelBtn" data-tooltip="Cancel">
+                  <i class="las la-times"></i>
+                </button>
+              </div>
+            </div>
             <br />
             <button id="canvasSizeBtn0">
               <i class="las la-minus"></i>

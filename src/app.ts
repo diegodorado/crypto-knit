@@ -6,6 +6,8 @@ import type { KnitPattern, Machine, StatusLevel } from './machines/types.ts'
 import {
   DEFAULT_THREADS,
   THREAD_COLORS,
+  pickThread,
+  threadRgb,
   decodeState,
   encodeState,
   indexImage,
@@ -36,7 +38,6 @@ const clamp = (val: number, min: number, max: number) =>
   Math.max(min, Math.min(max, val))
 
 // get all required html elements
-const app = $('app')
 const canvas = $<HTMLCanvasElement>('canvas')
 const glslCanvas = $<HTMLCanvasElement>('glslCanvas')
 const cursor = $('cursor')
@@ -56,6 +57,11 @@ const paletteBtns = [
   $('paletteBtn3'),
 ]
 const paletteConfigBtn = $('paletteConfigBtn')
+const threadPicker = $('threadPicker')
+const threadSwatches = $('threadSwatches')
+const pickerActions = $('pickerActions')
+const pickerOkBtn = $('pickerOkBtn')
+const pickerCancelBtn = $('pickerCancelBtn')
 const canvasSizeBtn0 = $('canvasSizeBtn0')
 const canvasSizeSpan = $('canvasSizeSpan')
 const canvasSizeBtn1 = $('canvasSizeBtn1')
@@ -87,7 +93,8 @@ let threads = [...DEFAULT_THREADS]
 
 // ui state
 let mouseDown = false
-let paletteConfigOn = false
+/** Threads shown while choosing a color in the picker; null when not previewing. */
+let previewThreads: number[] | null = null
 let x = 0
 let y = 0
 let cellWidth: number
@@ -95,9 +102,9 @@ let cellHeight: number
 let paletteIndex = 0
 
 /** Draw the pattern on a 2d context of the pattern's size. */
-const drawPattern = (context: CanvasRenderingContext2D) => {
+const drawPattern = (context: CanvasRenderingContext2D, shown = shownThreads()) => {
   const image = context.createImageData(size, size)
-  toRgba(cells, threads, image.data)
+  toRgba(cells, shown, image.data)
   context.putImageData(image, 0, 0)
 }
 
@@ -107,10 +114,11 @@ const updateTextureUniform = () => {
 
 /** Redraw the canvas (and the knit preview) from the pattern. */
 const render = () => {
-  if (paletteConfigOn) drawPaletteConfigColors()
-  else drawPattern(ctx)
+  drawPattern(ctx)
   updateTextureUniform()
 }
+
+const shownThreads = () => previewThreads ?? threads
 
 const updateCursorSize = () => {
   const { clientWidth, clientHeight, width, height } = canvas
@@ -125,17 +133,7 @@ const updateCursorSize = () => {
 const handleCanvasMouseDown = (ev: MouseEvent) => {
   moveCursor(ev)
   mouseDown = true
-  if (paletteConfigOn) {
-    const i = Math.floor(y / (size / 4)) * 4 + Math.floor(x / (size / 4))
-    // change the thread if not out of bounds and not used already
-    if (i < THREAD_COLORS.length && !threads.includes(i)) {
-      threads[paletteIndex] = i
-      updateSelectedColor()
-      saveState()
-    }
-  } else {
-    paintCell()
-  }
+  paintCell()
 }
 
 const handleCanvasMouseUp = () => {
@@ -155,7 +153,7 @@ const moveCursor = (ev: MouseEvent) => {
 }
 
 const handleCanvasMouseMove = (ev: MouseEvent) => {
-  if (moveCursor(ev) && mouseDown && !paletteConfigOn) paintCell()
+  if (moveCursor(ev) && mouseDown) paintCell()
 }
 
 const handleCanvasMouseEnter = () => {
@@ -244,10 +242,10 @@ const downloadDataUrl = (filename: string, url: string) => {
 }
 
 const onDownloadClick = () => {
-  // from the pattern, even while the palette editor is shown
+  // the saved threads, not a color preview
   const tmp = document.createElement('canvas')
   tmp.width = tmp.height = size
-  drawPattern(getContext(tmp))
+  drawPattern(getContext(tmp), threads)
   downloadDataUrl('pattern.png', tmp.toDataURL())
 }
 
@@ -342,34 +340,62 @@ const changeMachine = async (id: string) => {
 }
 
 const changePaletteIndex = (i: number) => {
+  // a pending preview belongs to the previous slot
+  if (previewThreads) setPreview(null)
   paletteIndex = i
   updateSelectedColor()
 }
 
 const updateSelectedColor = () => {
+  const shown = shownThreads()
   paletteBtns.forEach((btn, i) => {
     btn.classList.toggle('selected', i === paletteIndex)
-    btn.style.backgroundColor = THREAD_COLORS[threads[i]]
+    btn.style.backgroundColor = THREAD_COLORS[shown[i]]
   })
-  cursor.style.background = THREAD_COLORS[threads[paletteIndex]]
+  cursor.style.background = THREAD_COLORS[shown[paletteIndex]]
+  updateThreadPicker()
 }
 
-const drawPaletteConfigColors = () => {
-  const cellSize = size / 4
+// --- thread picker: a column of every thread color, left of the toolbar
 
-  ctx.fillStyle = 'black'
-  ctx.fillRect(0, 0, size, size)
-
-  THREAD_COLORS.forEach((c, i) => {
-    ctx.fillStyle = c
-    ctx.fillRect((i % 4) * cellSize, Math.floor(i / 4) * cellSize, cellSize, cellSize)
-  })
+const updateThreadPicker = () => {
+  if (threadPicker.hidden) return
+  const shown = shownThreads()
+  for (const swatch of threadSwatches.children as HTMLCollectionOf<HTMLElement>) {
+    const thread = Number(swatch.dataset.thread)
+    const slot = shown.indexOf(thread)
+    swatch.classList.toggle('selected', slot === paletteIndex)
+    // which slot uses this color, if any
+    swatch.innerText = slot === -1 ? '' : `${slot + 1}`
+  }
+  pickerActions.hidden = previewThreads === null
 }
 
-const togglePaletteConfig = () => {
-  paletteConfigOn = !paletteConfigOn
-  app.classList.toggle('paletteConfigOn', paletteConfigOn)
+const setPreview = (next: number[] | null) => {
+  previewThreads = next && next.some((t, i) => t !== threads[i]) ? next : null
+  updateSelectedColor()
   render()
+}
+
+const onSwatchClick = (thread: number) => setPreview(pickThread(threads, paletteIndex, thread))
+
+const toggleThreadPicker = (open = threadPicker.hidden) => {
+  if (!open && previewThreads) setPreview(null)
+  threadPicker.hidden = !open
+  paletteConfigBtn.classList.toggle('open', open)
+  if (open) {
+    updateThreadPicker()
+  }
+}
+
+const confirmPreview = () => {
+  if (previewThreads) {
+    threads = previewThreads
+    previewThreads = null
+    saveState()
+  }
+  toggleThreadPicker(false)
+  updateSelectedColor()
 }
 
 const onDecreaseCanvasSize = () => {
@@ -410,7 +436,9 @@ const init = () => {
   })
   document.addEventListener('click', () => toggleMachineMenu(false))
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') toggleMachineMenu(false)
+    if (e.key !== 'Escape') return
+    toggleMachineMenu(false)
+    toggleThreadPicker(false)
   })
   updateSerialBtn()
 
@@ -445,7 +473,21 @@ const init = () => {
     })
   })
 
-  paletteConfigBtn.addEventListener('click', togglePaletteConfig)
+  threadSwatches.innerHTML = THREAD_COLORS.map(
+    (c, i) => {
+      // slot number in a color readable on the swatch
+      const [r, g, b] = threadRgb(i)
+      const text = 0.299 * r + 0.587 * g + 0.114 * b > 128 ? '#111' : '#fafafa'
+      return `<button class="swatch" data-thread="${i}" style="background-color:${c};color:${text}"></button>`
+    }
+  ).join('')
+  threadSwatches.addEventListener('click', (e) => {
+    const swatch = (e.target as HTMLElement).closest<HTMLElement>('.swatch')
+    if (swatch) onSwatchClick(Number(swatch.dataset.thread))
+  })
+  paletteConfigBtn.addEventListener('click', () => toggleThreadPicker())
+  pickerOkBtn.addEventListener('click', confirmPreview)
+  pickerCancelBtn.addEventListener('click', () => toggleThreadPicker(false))
 
   canvasSizeBtn0.addEventListener('click', onDecreaseCanvasSize)
   canvasSizeBtn1.addEventListener('click', onIncreaseCanvasSize)
