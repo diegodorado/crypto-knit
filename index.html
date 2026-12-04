@@ -24,17 +24,15 @@
   <body>
     <main>
       <div id="app">
-        <h1>Crypto-Knit</h1>
-        <div id="status"></div>
-        <div id="progress"></div>
+        <h1 id="title">Crypto-Knit</h1>
 
         <div id="canvasWrapper">
           <!-- colors and drawing tools -->
           <div id="colorBar" class="toolbar left">
-            <button class="palette" id="paletteBtn0" data-tooltip="Right click or long press: change color"></button>
-            <button class="palette" id="paletteBtn1" data-tooltip="Right click or long press: change color"></button>
-            <button class="palette" id="paletteBtn2" data-tooltip="Right click or long press: change color"></button>
-            <button class="palette" id="paletteBtn3" data-tooltip="Right click or long press: change color"></button>
+            <button class="palette" id="paletteBtn0" data-tooltip="Drag: reorder · right click or long press: change color"></button>
+            <button class="palette" id="paletteBtn1" data-tooltip="Drag: reorder · right click or long press: change color"></button>
+            <button class="palette" id="paletteBtn2" data-tooltip="Drag: reorder · right click or long press: change color"></button>
+            <button class="palette" id="paletteBtn3" data-tooltip="Drag: reorder · right click or long press: change color"></button>
             <div id="threadPicker" class="picker" hidden>
               <div id="threadSwatches"></div>
               <div id="yarnEditor" hidden>
@@ -42,8 +40,8 @@
                 <div id="hueBar"><span id="hueMarker"></span></div>
                 <div class="row">
                   <input id="hexInput" maxlength="7" spellcheck="false" autocomplete="off" />
-                  <button id="yarnOkBtn" data-tooltip="Add yarn"><i class="las la-check"></i></button>
                   <button id="yarnCancelBtn" data-tooltip="Cancel"><i class="las la-times"></i></button>
+                  <button id="yarnOkBtn" data-tooltip="Add yarn"><i class="las la-check"></i></button>
                 </div>
               </div>
             </div>
@@ -64,19 +62,55 @@
             <button id="shareBtn" data-tooltip="Copy share link">
               <i class="las la-share"></i>
             </button>
-            <button id="machineBtn" class="machineBtn" data-tooltip="Machine"></button>
+            <button id="machineBtn" data-tooltip="Machine"><i class="las la-cog"></i></button>
             <button id="serialBtn" data-tooltip="Serial">
               <i class="las la-plug"></i>
             </button>
             <ul id="machineMenu" class="dropdown" role="menu" hidden></ul>
             <br />
-            <button id="canvasSizeBtn0">
-              <i class="las la-minus"></i>
-            </button>
-            <span id="canvasSizeSpan" class="canvasSize"></span>
-            <button id="canvasSizeBtn1">
-              <i class="las la-plus"></i>
-            </button>
+            <button id="sizeBtn" class="sizeBtn"></button>
+            <div id="sizePane" class="pane" hidden>
+              <label class="field">
+                <span>Width</span>
+                <input id="widthRange" type="range" step="1" />
+                <input id="widthNumber" type="number" step="1" />
+              </label>
+              <label class="field">
+                <span>Height</span>
+                <input id="heightRange" type="range" step="1" />
+                <input id="heightNumber" type="number" step="1" />
+              </label>
+              <label class="field" data-tooltip="Stitch height / width: depends on yarn and gauge">
+                <span>Ratio</span>
+                <input id="aspectRange" type="range" step="0.05" />
+                <input id="aspectNumber" type="number" step="0.05" />
+              </label>
+              <div id="cropTitle" class="section"></div>
+              <label class="field crop">
+                <span>Top</span>
+                <input class="cropRange" data-side="top" type="range" />
+                <input class="cropNumber" data-side="top" type="number" />
+              </label>
+              <label class="field crop">
+                <span>Left</span>
+                <input class="cropRange" data-side="left" type="range" />
+                <input class="cropNumber" data-side="left" type="number" />
+              </label>
+              <label class="field crop">
+                <span>Right</span>
+                <input class="cropRange" data-side="right" type="range" />
+                <input class="cropNumber" data-side="right" type="number" />
+              </label>
+              <label class="field crop">
+                <span>Bottom</span>
+                <input class="cropRange" data-side="bottom" type="range" />
+                <input class="cropNumber" data-side="bottom" type="number" />
+              </label>
+              <div class="row">
+                <button id="sizeCancelBtn" data-tooltip="Cancel"><i class="las la-times"></i></button>
+                <button id="sizeOkBtn" data-tooltip="Apply"><i class="las la-check"></i></button>
+              </div>
+            </div>
           </div>
 
           <span id="cursor"></span>
@@ -85,6 +119,11 @@
         </div>
       </div>
     </main>
+    <footer id="statusBar">
+      <span id="status"></span>
+      <span id="patternInfo"></span>
+      <span id="machineInfo"></span>
+    </footer>
 
     <script type="module" src="/src/app.ts"></script>
   </body>

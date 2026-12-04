@@ -8,16 +8,27 @@ import {
   DEFAULT_THREADS,
   DEFAULT_CATALOG,
   normalizeColor,
-  sortByDeltaE,
+  sortByHue,
   pickThread,
+  DEFAULT_ASPECT,
+  MAX_ASPECT,
+  MAX_HEIGHT,
+  MIN_ASPECT,
+  MAX_WIDTH,
+  MIN_SIZE,
+  NO_CROP,
+  type Crop,
+  type ImageColors,
+  cropCells,
+  cellsFromImage,
   decodeState,
   encodeState,
+  moveSlot,
   indexImage,
   resample,
   toRgba,
 } from './pattern.ts'
 
-const CANVAS_SIZES = [32, 48, 64, 96, 128]
 
 // custom $ simple function
 const $ = <T extends HTMLElement>(id: string) => {
@@ -68,12 +79,22 @@ const hueMarker = $('hueMarker')
 const hexInput = $<HTMLInputElement>('hexInput')
 const yarnOkBtn = $('yarnOkBtn')
 const yarnCancelBtn = $('yarnCancelBtn')
-const canvasSizeBtn0 = $('canvasSizeBtn0')
-const canvasSizeSpan = $('canvasSizeSpan')
-const canvasSizeBtn1 = $('canvasSizeBtn1')
+const canvasWrapper = $('canvasWrapper')
+const sizeBtn = $('sizeBtn')
+const sizePane = $('sizePane')
+const widthRange = $<HTMLInputElement>('widthRange')
+const heightRange = $<HTMLInputElement>('heightRange')
+const widthNumber = $<HTMLInputElement>('widthNumber')
+const heightNumber = $<HTMLInputElement>('heightNumber')
+const aspectRange = $<HTMLInputElement>('aspectRange')
+const aspectNumber = $<HTMLInputElement>('aspectNumber')
+const sizeOkBtn = $('sizeOkBtn')
+const sizeCancelBtn = $('sizeCancelBtn')
 const machineBtn = $('machineBtn')
 const machineMenu = $<HTMLUListElement>('machineMenu')
 const statusEl = $('status')
+const patternInfo = $('patternInfo')
+const machineInfo = $('machineInfo')
 
 const setStatus = (message: string, level: StatusLevel = 'info') => {
   if (level === 'debug') {
@@ -93,8 +114,10 @@ const findMachine = (id: string | null) => machines.find((m) => m.id === id)
 let machine: Machine = findMachine(localStorage.getItem('machine')) ?? machines[0]
 
 // the pattern: the source of truth, the canvas only shows it
-let size = CANVAS_SIZES[0]
-let cells = new Uint8Array(size * size)
+let width = 32
+let height = 32
+let aspect = DEFAULT_ASPECT
+let cells = new Uint8Array(width * height)
 let threads = [...DEFAULT_THREADS]
 
 // the user's yarns: what the picker offers. Starts as DEFAULT_CATALOG, kept in localStorage.
@@ -129,7 +152,7 @@ let paletteIndex = 0
 
 /** Draw the pattern on a 2d context of the pattern's size. */
 const drawPattern = (context: CanvasRenderingContext2D, shown = shownThreads()) => {
-  const image = context.createImageData(size, size)
+  const image = context.createImageData(width, height)
   toRgba(cells, shown, image.data)
   context.putImageData(image, 0, 0)
 }
@@ -158,6 +181,8 @@ const updateCursorSize = () => {
 
 const handleCanvasMouseDown = (ev: MouseEvent) => {
   moveCursor(ev)
+  // no painting while resizing: cancel would throw the strokes away
+  if (sizeStart) return
   mouseDown = true
   paintCell()
 }
@@ -168,8 +193,8 @@ const handleCanvasMouseUp = () => {
 
 /** Track the cell under the mouse; returns whether it changed. */
 const moveCursor = (ev: MouseEvent) => {
-  const newX = clamp(Math.floor(ev.offsetX / cellWidth), 0, size - 1)
-  const newY = clamp(Math.floor(ev.offsetY / cellHeight), 0, size - 1)
+  const newX = clamp(Math.floor(ev.offsetX / cellWidth), 0, width - 1)
+  const newY = clamp(Math.floor(ev.offsetY / cellHeight), 0, height - 1)
   if (x === newX && y === newY) return false
   x = newX
   y = newY
@@ -191,11 +216,39 @@ const handleCanvasMouseLeave = () => {
 }
 
 const paintCell = () => {
-  const i = y * size + x
+  const i = y * width + x
   if (cells[i] === paletteIndex) return
+  // drawn on: from now on the cells are the pattern, not the imported image
+  if (importedImage) {
+    importedImage = null
+    updatePatternInfo()
+  }
   cells[i] = paletteIndex
   render()
   saveState()
+}
+
+/**
+ * The last imported image, kept until the first stroke so resizing redraws it at the new size
+ * instead of resampling the cells (no detail lost going down and back up).
+ */
+let importedImage: { image: HTMLImageElement; colors: ImageColors; crop: Crop } | null = null
+
+/** The image, cropped (percent per edge), scaled to w x h, as RGBA. */
+const rasterize = (image: HTMLImageElement, w: number, h: number, crop: Crop = NO_CROP) => {
+  const tmp = document.createElement('canvas')
+  tmp.width = w
+  tmp.height = h
+  const tmpCtx = getContext(tmp)
+  tmpCtx.imageSmoothingQuality = 'high'
+  const iw = image.naturalWidth
+  const ih = image.naturalHeight
+  const sx = (iw * crop.left) / 100
+  const sy = (ih * crop.top) / 100
+  const sw = (iw * (100 - crop.left - crop.right)) / 100
+  const sh = (ih * (100 - crop.top - crop.bottom)) / 100
+  tmpCtx.drawImage(image, sx, sy, sw, sh, 0, 0, w, h)
+  return tmpCtx.getImageData(0, 0, w, h).data
 }
 
 const handleFileChange = () => {
@@ -206,13 +259,11 @@ const handleFileChange = () => {
   img.onload = () => {
     URL.revokeObjectURL(url)
     // scale the image to the pattern size, then reduce it to slots
-    const tmp = document.createElement('canvas')
-    tmp.width = tmp.height = size
-    const tmpCtx = getContext(tmp)
-    tmpCtx.drawImage(img, 0, 0, size, size)
-    const imported = indexImage(tmpCtx.getImageData(0, 0, size, size).data, size, catalog)
+    const imported = indexImage(rasterize(img, width, height), width, height, catalog)
     cells = imported.cells
     threads = imported.threads
+    importedImage = { image: img, colors: imported.imageColors, crop: { ...NO_CROP } }
+    updatePatternInfo()
     updateSelectedColor()
     render()
     saveState()
@@ -223,13 +274,38 @@ const handleFileChange = () => {
   filepicker.value = ''
 }
 
-const setCanvasSize = (newSize: number) => {
-  cells = resample(cells, size, newSize)
-  size = newSize
-  canvas.width = canvas.height = size
-  canvasSizeSpan.innerText = `${size}`
-  render()
+interface Sized {
+  cells: Uint8Array
+  width: number
+  height: number
+  aspect: number
+}
+
+/** The canvas keeps its width (CSS); its height follows the rows and the stitch ratio. */
+const layoutCanvas = () => {
+  canvasWrapper.style.aspectRatio = `${width} / ${height * aspect}`
+  updatePatternInfo()
   updateCursorSize()
+}
+
+const setAspect = (a: number) => {
+  aspect = a
+  layoutCanvas()
+}
+
+/** Resize to w x h, resampling `from` (by default the current pattern). */
+const setCanvasSize = (w: number, h: number, from: Omit<Sized, 'aspect'> = { cells, width, height }) => {
+  cells = importedImage
+    ? cellsFromImage(rasterize(importedImage.image, w, h, importedImage.crop), importedImage.colors)
+    : resample(from.cells, from.width, from.height, w, h)
+  width = w
+  height = h
+  canvas.width = width
+  canvas.height = height
+  sizeBtn.innerHTML = `<span>${width}</span><span>${height}</span>`
+  sizeBtn.dataset.tooltip = `Size: ${width} × ${height} stitches`
+  layoutCanvas()
+  render()
 }
 
 // the pattern lives in the url hash, see encodeState
@@ -242,18 +318,17 @@ const saveState = () => {
 
 const saveStateNow = async () => {
   clearTimeout(saveId)
-  const hash = await encodeState({ size, cells, threads })
+  const hash = await encodeState({ width, height, aspect, cells, threads })
   window.history.replaceState(null, '', `#${hash}`)
 }
 
 const tryLoadState = async () => {
   if (location.hash.length < 2) return
   try {
-    const state = await decodeState(location.hash, CANVAS_SIZES)
+    const state = await decodeState(location.hash)
     threads = state.threads
-    size = state.size
-    cells = state.cells
-    setCanvasSize(size)
+    aspect = state.aspect
+    setCanvasSize(state.width, state.height, state)
     updateSelectedColor()
   } catch (e) {
     setStatus(`Could not load the shared pattern: ${(e as Error).message}`, 'warn')
@@ -270,7 +345,8 @@ const downloadDataUrl = (filename: string, url: string) => {
 const onDownloadClick = () => {
   // the saved threads, not a color preview
   const tmp = document.createElement('canvas')
-  tmp.width = tmp.height = size
+  tmp.width = width
+  tmp.height = height
   drawPattern(getContext(tmp), threads)
   downloadDataUrl('pattern.png', tmp.toDataURL())
 }
@@ -290,13 +366,30 @@ const onShareClick = async () => {
   setTimeout(() => (shareBtn.dataset.tooltip = label), 1500)
 }
 
-const getPattern = (): KnitPattern => ({ width: size, height: size, indexes: cells.slice() })
+const getPattern = (): KnitPattern => ({ width, height, indexes: cells.slice() })
 
 const updateSerialBtn = () => {
   serialBtn.dataset.tooltip = machine.connected
     ? `Send pattern to ${machine.name}`
     : `Connect ${machine.name}`
   serialBtn.classList.toggle('connected', machine.connected)
+  updateMachineInfo()
+}
+
+/** Status bar, right side: the machine and whether it's connected. */
+const updateMachineInfo = () => {
+  machineInfo.innerHTML = `${machine.name} · ${
+    machine.connected ? '<span class="connected">connected</span>' : 'not connected'
+  }`
+}
+
+/** Status bar, middle: size, stitch ratio, and whether the imported image is still kept. */
+const updatePatternInfo = () => {
+  patternInfo.innerText = [
+    `${width} × ${height}`,
+    `ratio ${aspect}`,
+    ...(importedImage ? ['image kept for resizing until you draw'] : []),
+  ].join(' · ')
 }
 
 const onSerialClick = async () => {
@@ -341,8 +434,8 @@ const tryConnectSerial = async () => {
 }
 
 const updateMachineUI = () => {
-  machineBtn.innerText = machine.shortName
   machineBtn.dataset.tooltip = `Machine: ${machine.name}`
+  updateMachineInfo()
   for (const li of machineMenu.children) {
     li.classList.toggle('selected', (li as HTMLElement).dataset.id === machine.id)
   }
@@ -385,10 +478,10 @@ const updateSelectedColor = () => {
 // --- thread picker: a grid of every yarn, floating left of the color toolbar, at its top.
 // Hovering a color previews it (swapping with the slot that uses it, if any), clicking keeps it.
 
-/** Catalog swatches, closest to the slot's current yarn first, then the add button. */
+/** Catalog swatches as a color chart (grays, then by hue), then the add button. */
 const renderSwatches = () => {
   threadSwatches.innerHTML =
-    sortByDeltaE(catalog, threads[paletteIndex])
+    sortByHue(catalog)
       .map((c) => `<button class="swatch" data-thread="${c}" style="background-color:${c}"></button>`)
       .join('') +
     `<button class="swatch add" data-tooltip="Add a yarn"><i class="las la-plus"></i></button>`
@@ -495,15 +588,44 @@ const dragArea = (el: HTMLElement, onMove: (x: number, y: number) => void) => {
 }
 
 const LONG_PRESS_MS = 500
+const DRAG_THRESHOLD = 8
 
-/** Right click or long press on a palette slot opens the picker for it. */
+/** The palette slot whose button is under clientY (clamped to the first and last). */
+const slotAtY = (clientY: number) => {
+  const tops = paletteBtns.map((b) => b.getBoundingClientRect())
+  if (clientY < tops[0].top) return 0
+  const i = tops.findIndex((r) => clientY >= r.top && clientY < r.bottom)
+  return i === -1 ? paletteBtns.length - 1 : i
+}
+
+/** Move a slot to another position: same image, different slot numbers (what the machine gets). */
+const reorderSlot = (from: number, to: number) => {
+  const moved = moveSlot({ cells, threads }, from, to)
+  cells = moved.cells
+  threads = moved.threads
+  paletteIndex = moved.newSlotOf[paletteIndex]
+  // the image colors follow their slots
+  if (importedImage) {
+    const colors: ImageColors = []
+    importedImage.colors.forEach((c, old) => (colors[moved.newSlotOf[old]] = c))
+    importedImage.colors = colors
+  }
+  updateSelectedColor()
+  render()
+}
+
+/**
+ * Click selects the slot, drag moves it to another position, right click or long press opens
+ * the picker for it.
+ */
 const setupPaletteButton = (btn: HTMLElement, slot: number) => {
   let timer: ReturnType<typeof setTimeout> | undefined
-  let longPressed = false
+  let suppressClick = false
+  let drag: { startY: number; at: number; active: boolean } | null = null
   btn.addEventListener('click', (e) => {
-    if (longPressed) {
-      // the click that ends a long press
-      longPressed = false
+    if (suppressClick) {
+      // the click that ends a long press or a drag
+      suppressClick = false
       e.stopPropagation()
       return
     }
@@ -512,33 +634,178 @@ const setupPaletteButton = (btn: HTMLElement, slot: number) => {
   btn.addEventListener('contextmenu', (e) => {
     e.preventDefault()
     e.stopPropagation()
-    openThreadPicker(slot)
+    if (!drag?.active) openThreadPicker(slot)
   })
   btn.addEventListener('pointerdown', (e) => {
-    if (e.pointerType === 'mouse') return
-    timer = setTimeout(() => {
-      longPressed = true
-      openThreadPicker(slot)
-    }, LONG_PRESS_MS)
+    if (e.button !== 0) return
+    drag = { startY: e.clientY, at: slot, active: false }
+    btn.setPointerCapture(e.pointerId)
+    if (e.pointerType !== 'mouse')
+      timer = setTimeout(() => {
+        suppressClick = true
+        drag = null
+        openThreadPicker(slot)
+      }, LONG_PRESS_MS)
   })
-  for (const type of ['pointerup', 'pointercancel', 'pointerleave'])
-    btn.addEventListener(type, () => clearTimeout(timer))
+  btn.addEventListener('pointermove', (e) => {
+    if (!drag) return
+    if (!drag.active) {
+      if (Math.abs(e.clientY - drag.startY) < DRAG_THRESHOLD) return
+      drag.active = true
+      clearTimeout(timer)
+      closeThreadPicker()
+      paletteBtns[drag.at].classList.add('dragging')
+    }
+    const to = slotAtY(e.clientY)
+    if (to === drag.at) return
+    paletteBtns[drag.at].classList.remove('dragging')
+    reorderSlot(drag.at, to)
+    drag.at = to
+    paletteBtns[to].classList.add('dragging')
+  })
+  const endDrag = () => {
+    clearTimeout(timer)
+    if (drag?.active) {
+      paletteBtns[drag.at].classList.remove('dragging')
+      suppressClick = true
+      if (drag.at !== slot) saveState()
+    }
+    drag = null
+  }
+  btn.addEventListener('pointerup', endDrag)
+  btn.addEventListener('pointercancel', endDrag)
 }
 
-const onDecreaseCanvasSize = () => {
-  const i = CANVAS_SIZES.indexOf(size)
-  if (i > 0) {
-    setCanvasSize(CANVAS_SIZES[i - 1])
-    saveState()
+// --- size pane: width, height, stitch ratio and crop, with live preview. Everything is computed
+// from the pattern as it was when the pane opened, so going down and back up loses nothing.
+//
+// Crop cuts the edges of what you see. While an imported image is held it frames the image
+// (percent of it, lossless, the result is redrawn at width x height); otherwise it trims stitches
+// 1:1, and a negative amount adds an empty margin. Trimming stitches changes the size.
+
+const SIDES = ['top', 'left', 'right', 'bottom'] as const
+/** Image crop: keep at least this percent of the image on each axis. */
+const MIN_IMAGE_KEEP = 10
+/** Canvas crop: up to this many empty stitches added on a side. */
+const MAX_MARGIN = 50
+
+interface PaneStart extends Sized {
+  imageCrop: Crop | null
+}
+
+let sizeStart: PaneStart | null = null
+let paneCrop: Crop = { ...NO_CROP }
+
+const cropRanges = SIDES.map((side) => sizePane.querySelector<HTMLInputElement>(`.cropRange[data-side="${side}"]`)!)
+const cropNumbers = SIDES.map((side) => sizePane.querySelector<HTMLInputElement>(`.cropNumber[data-side="${side}"]`)!)
+
+/** Slider bounds for the crop, by mode. */
+const setCropBounds = () => {
+  const start = sizeStart!
+  SIDES.forEach((side, i) => {
+    const vertical = side === 'top' || side === 'bottom'
+    const [min, max] = importedImage
+      ? [0, 100 - MIN_IMAGE_KEEP]
+      : [-MAX_MARGIN, (vertical ? start.height : start.width) - MIN_SIZE]
+    for (const input of [cropRanges[i], cropNumbers[i]]) {
+      input.min = `${min}`
+      input.max = `${max}`
+      input.step = '1'
+    }
+  })
+  $('cropTitle').innerText = importedImage
+    ? 'Crop · % of the image'
+    : 'Crop · stitches (− adds margin)'
+}
+
+const showSizeValues = () => {
+  widthRange.value = widthNumber.value = `${width}`
+  heightRange.value = heightNumber.value = `${height}`
+  aspectRange.value = aspectNumber.value = `${aspect}`
+  SIDES.forEach((side, i) => (cropRanges[i].value = cropNumbers[i].value = `${paneCrop[side]}`))
+}
+
+const openSizePane = () => {
+  closeThreadPicker()
+  sizeStart = { cells, width, height, aspect, imageCrop: importedImage ? { ...importedImage.crop } : null }
+  paneCrop = importedImage ? { ...importedImage.crop } : { ...NO_CROP }
+  setCropBounds()
+  showSizeValues()
+  sizePane.hidden = false
+  // next to the button, moved up if it would go under the status bar
+  const statusTop = $('statusBar').getBoundingClientRect().top
+  sizePane.style.top = `${sizeBtn.offsetTop}px`
+  const overflow = sizePane.getBoundingClientRect().bottom - (statusTop - 8)
+  if (overflow > 0) sizePane.style.top = `${Math.max(0, sizeBtn.offsetTop - overflow)}px`
+  sizeBtn.classList.add('open')
+}
+
+const closeSizePane = () => {
+  sizeStart = null
+  sizePane.hidden = true
+  sizeBtn.classList.remove('open')
+}
+
+/** The start pattern with the canvas crop applied (no image held). */
+const croppedStart = () => cropCells(sizeStart!.cells, sizeStart!.width, sizeStart!.height, paneCrop)
+
+/** Redraw at w x h from the start pattern (or the held image) with the current crop. */
+const applyPane = (w: number, h: number) => {
+  if (importedImage) setCanvasSize(w, h)
+  else setCanvasSize(w, h, croppedStart())
+}
+
+const previewSize = (w: number, h: number) => {
+  if (!sizeStart) return
+  w = clamp(Math.round(w) || width, MIN_SIZE, MAX_WIDTH)
+  h = clamp(Math.round(h) || height, MIN_SIZE, MAX_HEIGHT)
+  if (w !== width || h !== height) applyPane(w, h)
+}
+
+const previewAspect = (a: number) => {
+  if (!sizeStart || !Number.isFinite(a)) return
+  setAspect(clamp(Math.round(a * 100) / 100, MIN_ASPECT, MAX_ASPECT))
+}
+
+const previewCrop = (side: (typeof SIDES)[number], value: number) => {
+  if (!sizeStart || !Number.isFinite(value)) return
+  const opposite = ({ top: 'bottom', bottom: 'top', left: 'right', right: 'left' } as const)[side]
+  const vertical = side === 'top' || side === 'bottom'
+  value = Math.round(value)
+  if (importedImage) {
+    // keep MIN_IMAGE_KEEP percent between this side and the opposite one
+    paneCrop[side] = clamp(value, 0, 100 - MIN_IMAGE_KEEP - paneCrop[opposite])
+    importedImage.crop = { ...paneCrop }
+    setCanvasSize(width, height)
+  } else {
+    // the trimmed size must stay within the allowed sizes
+    const full = vertical ? sizeStart.height : sizeStart.width
+    const max = vertical ? MAX_HEIGHT : MAX_WIDTH
+    const rest = full - paneCrop[opposite]
+    paneCrop[side] = clamp(value, Math.max(-MAX_MARGIN, rest - max), rest - MIN_SIZE)
+    // trimming changes the size: show the trimmed pattern 1:1
+    const c = croppedStart()
+    setCanvasSize(c.width, c.height, c)
   }
 }
 
-const onIncreaseCanvasSize = () => {
-  const i = CANVAS_SIZES.indexOf(size)
-  if (i < CANVAS_SIZES.length - 1) {
-    setCanvasSize(CANVAS_SIZES[i + 1])
-    saveState()
-  }
+const confirmSize = () => {
+  if (!sizeStart) return
+  const start = sizeStart
+  const cropChanged = importedImage
+    ? SIDES.some((s) => importedImage!.crop[s] !== start.imageCrop?.[s])
+    : SIDES.some((s) => paneCrop[s] !== 0)
+  const changed = width !== start.width || height !== start.height || aspect !== start.aspect || cropChanged
+  closeSizePane()
+  if (changed) saveState()
+}
+
+const cancelSize = () => {
+  if (!sizeStart) return
+  if (importedImage && sizeStart.imageCrop) importedImage.crop = sizeStart.imageCrop
+  setCanvasSize(sizeStart.width, sizeStart.height, sizeStart)
+  setAspect(sizeStart.aspect)
+  closeSizePane()
 }
 
 const init = () => {
@@ -570,7 +837,8 @@ const init = () => {
     if (e.key !== 'Escape') return
     toggleMachineMenu(false)
     // first Escape leaves the yarn editor, the next one closes the picker
-    if (editingYarn) closeYarnEditor()
+    if (sizeStart) cancelSize()
+    else if (editingYarn) closeYarnEditor()
     else closeThreadPicker()
   })
   updateSerialBtn()
@@ -583,7 +851,7 @@ const init = () => {
   glslViewer.load(knitShader)
 
   updateSelectedColor()
-  setCanvasSize(size)
+  setCanvasSize(width, height)
 
   const resizeObserver = new ResizeObserver(onResize)
   resizeObserver.observe(canvas, { box: 'content-box' })
@@ -644,8 +912,63 @@ const init = () => {
   yarnOkBtn.addEventListener('click', confirmYarn)
   yarnCancelBtn.addEventListener('click', closeYarnEditor)
 
-  canvasSizeBtn0.addEventListener('click', onDecreaseCanvasSize)
-  canvasSizeBtn1.addEventListener('click', onIncreaseCanvasSize)
+  for (const range of [widthRange, heightRange]) range.max = `${range === widthRange ? MAX_WIDTH : MAX_HEIGHT}`
+  for (const input of [widthRange, heightRange, widthNumber, heightNumber]) input.min = `${MIN_SIZE}`
+  widthNumber.max = `${MAX_WIDTH}`
+  heightNumber.max = `${MAX_HEIGHT}`
+  for (const input of [aspectRange, aspectNumber]) {
+    input.min = `${MIN_ASPECT}`
+    input.max = `${MAX_ASPECT}`
+  }
+  aspectRange.addEventListener('input', () => {
+    previewAspect(Number(aspectRange.value))
+    aspectNumber.value = `${aspect}`
+  })
+  aspectNumber.addEventListener('change', () => {
+    previewAspect(Number(aspectNumber.value))
+    showSizeValues()
+  })
+  sizeBtn.addEventListener('click', (e) => {
+    e.stopPropagation()
+    if (sizeStart) cancelSize()
+    else openSizePane()
+  })
+  sizePane.addEventListener('click', (e) => e.stopPropagation())
+  widthRange.addEventListener('input', () => {
+    previewSize(Number(widthRange.value), height)
+    widthNumber.value = `${width}`
+  })
+  heightRange.addEventListener('input', () => {
+    previewSize(width, Number(heightRange.value))
+    heightNumber.value = `${height}`
+  })
+  widthNumber.addEventListener('change', () => {
+    previewSize(Number(widthNumber.value), height)
+    showSizeValues()
+  })
+  heightNumber.addEventListener('change', () => {
+    previewSize(width, Number(heightNumber.value))
+    showSizeValues()
+  })
+  SIDES.forEach((side, i) => {
+    cropRanges[i].addEventListener('input', () => {
+      previewCrop(side, Number(cropRanges[i].value))
+      showSizeValues()
+    })
+    cropNumbers[i].addEventListener('change', () => {
+      previewCrop(side, Number(cropNumbers[i].value))
+      showSizeValues()
+    })
+  })
+  for (const n of [widthNumber, heightNumber, aspectNumber, ...cropNumbers])
+    n.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        n.dispatchEvent(new Event('change'))
+        confirmSize()
+      }
+    })
+  sizeOkBtn.addEventListener('click', confirmSize)
+  sizeCancelBtn.addEventListener('click', cancelSize)
 
   window.addEventListener(
     'keydown',

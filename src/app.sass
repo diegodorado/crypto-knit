@@ -17,30 +17,56 @@ body
   padding: 0
   margin: auto
 
-h1
-  text-align: center
-  padding: 0.5em
+// small title floating in the top left corner
+#title
+  position: fixed
+  top: 12px
+  left: 16px
   margin: 0
+  font-size: 18px
+  font-weight: normal
+  opacity: 0.7
+  z-index: 10
 
-#status
-  text-align: center
-  min-height: 1.5em
-  padding: 0 0 0.5em
-  &.warn
-    color: #ffcc55
-  &.error
-    color: #ff5555
+// fixed status bar: messages | pattern | machine
+$status-height: 28px
+
+#statusBar
+  position: fixed
+  left: 0
+  right: 0
+  bottom: 0
+  height: $status-height
+  display: flex
+  align-items: center
+  gap: 24px
+  padding: 0 16px
+  box-sizing: border-box
+  background: #111
+  border-top: 1px solid #333
+  font-size: 15px
+  white-space: nowrap
+  z-index: 3000
+  #status
+    flex: 1
+    overflow: hidden
+    text-overflow: ellipsis
+    &.warn
+      color: #ffcc55
+    &.error
+      color: #ff5555
+  #patternInfo, #machineInfo
+    opacity: 0.7
+  #machineInfo .connected
+    color: #38ee88
 
 .toolbar
   #serialBtn.connected
     color: #38ee88
 
-  button.machineBtn
-    font-size: 16px
-    font-family: inherit
-    &.open
-      background: #fafafa
-      color: #111
+  #machineBtn.open
+    background: #fafafa
+    color: #111
 
   // tooltip, outside the toolbar: left of the left one, right of the right one
   [data-tooltip]
@@ -132,6 +158,74 @@ h1
       &.selected
         box-shadow: inset 0 0 0 2px #111, inset 0 0 0 4px #fafafa
 
+  button.sizeBtn
+    flex: none
+    width: 48px
+    height: 48px
+    display: flex
+    flex-direction: column
+    align-items: center
+    justify-content: center
+    font-size: 14px
+    font-family: inherit
+    line-height: 16px
+    &.open
+      background: #fafafa
+      color: #111
+
+  // canvas size, floating right of the right toolbar
+  .pane
+    position: absolute
+    left: calc(100% + 8px)
+    width: 280px
+    padding: 12px
+    box-sizing: border-box
+    background: #111
+    border: 1px solid #fafafa
+    z-index: 2000
+    &[hidden]
+      display: none
+    .field
+      display: flex
+      align-items: center
+      gap: 8px
+      height: 40px
+      font-size: 16px
+      line-height: normal
+      border: none
+      cursor: default
+      &:hover
+        background: none
+      span
+        width: 52px
+      input[type="range"]
+        flex: 1
+        min-width: 0
+        accent-color: #fafafa
+      input[type="number"]
+        width: 56px
+        height: 32px
+        box-sizing: border-box
+        padding: 0 4px
+        border: 1px solid #fafafa
+        background: #111
+        color: #fafafa
+        font: 16px Inconsolata
+    .section
+      margin: 12px 0 4px
+      padding-top: 8px
+      border-top: 1px solid #333
+      font-size: 14px
+      line-height: normal
+      opacity: 0.7
+    .row
+      display: flex
+      justify-content: flex-end
+      margin-top: 8px
+      button
+        flex: none
+        width: 48px
+
   // machine menu, right of the right toolbar
   .dropdown
     position: absolute
@@ -166,16 +260,15 @@ h1
         font-size: 14px
         opacity: 0.6
 
-#progress
-  display: none
-  span
-    background: #fafafa
-    flex: none
+// fixed width, such that a square pattern at the default 1.5 ratio fills the height between the
+// title and the status bar; the height comes from aspect-ratio (layoutCanvas)
+$canvas-top: 48px
+$canvas-bottom: $status-height + 16px
 
 #canvasWrapper
-  margin: auto
-  width: 60vh
-  height: 90vh
+  margin: $canvas-top auto $canvas-bottom
+  width: calc((100vh - #{$canvas-top + $canvas-bottom}) / 1.5)
+  aspect-ratio: 2 / 3
   position: relative
   // font-size: 0
   border: 1px solid #fafafa
@@ -187,7 +280,7 @@ h1
   pointer-events: none
   z-index: 1000
 #canvas
-  cursor: none
+  cursor: default
   width: 100%
   height: 100%
   image-rendering: pixelated
@@ -215,6 +308,11 @@ h1
 
   .palette
     position: relative
+    touch-action: none
+    &.dragging
+      outline: 2px solid #fafafa
+      outline-offset: 2px
+      z-index: 1
     &:after
       display: block
       content: ""

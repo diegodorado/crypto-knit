@@ -414,13 +414,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@types/d3-color@npm:^3.1.3":
-  version: 3.1.3
-  resolution: "@types/d3-color@npm:3.1.3"
-  checksum: 10c0/65eb0487de606eb5ad81735a9a5b3142d30bc5ea801ed9b14b77cb14c9b909f718c059f13af341264ee189acf171508053342142bdf99338667cea26a2d8d6ae
-  languageName: node
-  linkType: hard
-
 "@types/json-schema@npm:^7.0.12":
   version: 7.0.15
   resolution: "@types/json-schema@npm:7.0.15"
@@ -892,11 +885,8 @@ __metadata:
   resolution: "crypto-knit@workspace:."
   dependencies:
     "@pdf-lib/upng": "npm:^1.0.1"
-    "@types/d3-color": "npm:^3.1.3"
     "@typescript-eslint/eslint-plugin": "npm:^6.16.0"
     "@typescript-eslint/parser": "npm:^6.16.0"
-    d3-color: "npm:^3.1.0"
-    delta-e: "npm:^0.0.8"
     dotenv-cli: "npm:^7.3.0"
     eslint: "npm:^8.56.0"
     eslint-config-prettier: "npm:^9.1.0"
@@ -907,13 +897,6 @@ __metadata:
     vite: "npm:^5.0.8"
   languageName: unknown
   linkType: soft
-
-"d3-color@npm:^3.1.0":
-  version: 3.1.0
-  resolution: "d3-color@npm:3.1.0"
-  checksum: 10c0/a4e20e1115fa696fce041fbe13fbc80dc4c19150fa72027a7c128ade980bc0eeeba4bcf28c9e21f0bce0e0dbfe7ca5869ef67746541dcfda053e4802ad19783c
-  languageName: node
-  linkType: hard
 
 "debug@npm:4":
   version: 4.4.3
@@ -974,13 +957,6 @@ __metadata:
     has-property-descriptors: "npm:^1.0.0"
     object-keys: "npm:^1.1.1"
   checksum: 10c0/88a152319ffe1396ccc6ded510a3896e77efac7a1bfbaa174a7b00414a1747377e0bb525d303794a47cf30e805c2ec84e575758512c6e44a993076d29fd4e6c3
-  languageName: node
-  linkType: hard
-
-"delta-e@npm:^0.0.8":
-  version: 0.0.8
-  resolution: "delta-e@npm:0.0.8"
-  checksum: 10c0/ee853a42adfaf2aef64f852013bb9a010f241129c34ef54bca0adcd80303d35b6401eaf80cbbf0f464c701b78f29116c3cfcf21788b29e96b9f58696006d9731
   languageName: node
   linkType: hard
 

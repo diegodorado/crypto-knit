@@ -1,8 +1,7 @@
 // The pattern model: a square grid of palette slots (0..3) plus the yarn color of each
 // slot. The canvas is only a view of it.
 import UPNGModule from '@pdf-lib/upng'
-import DeltaE from 'delta-e'
-import { lab, rgb } from 'd3-color'
+import { type Oklab, hexToOklab, hexToOklch, hexToRgb, oklabDistance, rgbToOklab } from './color.ts'
 
 // node loads the commonjs build, whose default export ends up under .default
 const UPNG: typeof UPNGModule = (UPNGModule as any).default ?? UPNGModule
@@ -25,8 +24,31 @@ export const DEFAULT_CATALOG = [
 
 export const DEFAULT_THREADS = DEFAULT_CATALOG.slice(0, 4)
 
+/** Allowed pattern dimensions, in stitches (width = needles, height = rows). */
+export const MIN_SIZE = 8
+export const MAX_WIDTH = 200
+export const MAX_HEIGHT = 400
+
+export const validSize = (width: number, height: number) =>
+  Number.isInteger(width) &&
+  Number.isInteger(height) &&
+  width >= MIN_SIZE &&
+  height >= MIN_SIZE &&
+  width <= MAX_WIDTH &&
+  height <= MAX_HEIGHT
+
+/** Stitch height / width as drawn. Knit stitches are taller than wide; it depends on yarn and gauge. */
+export const DEFAULT_ASPECT = 1.5
+export const MIN_ASPECT = 0.5
+export const MAX_ASPECT = 3
+
+export const validAspect = (a: number) => Number.isFinite(a) && a >= MIN_ASPECT && a <= MAX_ASPECT
+
 export interface PatternState {
-  size: number
+  width: number
+  height: number
+  /** Stitch height / width, see DEFAULT_ASPECT. */
+  aspect: number
   /** Palette slot per cell, row-major, top row first. */
   cells: Uint8Array
   /** Yarn color per slot, `#rrggbb`, all different. */
@@ -51,37 +73,87 @@ export function pickThread(threads: string[], slot: number, thread: string): str
   return out
 }
 
-export const threadRgb = (thread: string) => {
-  const { r, g, b } = rgb(thread)
-  return [r, g, b] as const
+export const threadRgb = hexToRgb
+
+/** Below this OKLCH chroma a yarn counts as a gray (black, white, grays). */
+const GRAY_CHROMA = 0.04
+
+/**
+ * The yarns as a color chart: grays first, dark to light, then the colored ones around the hue
+ * wheel (red, orange, brown, green, cyan, blue, purple, magenta). Hues within a few degrees
+ * count as the same and go dark to light. Computed in OKLCH, so hues and grays look right.
+ */
+export function sortByHue(colors: string[]): string[] {
+  const HUE_STEP = 10
+  return [...new Set(colors)]
+    .map((c) => ({ c, ...hexToOklch(c) }))
+    .sort((p, q) => {
+      const pg = p.C < GRAY_CHROMA
+      const qg = q.C < GRAY_CHROMA
+      if (pg !== qg) return pg ? -1 : 1
+      if (!pg) {
+        const band = Math.floor(p.h / HUE_STEP) - Math.floor(q.h / HUE_STEP)
+        if (band) return band
+      }
+      return p.L - q.L || (p.c < q.c ? -1 : 1)
+    })
+    .map(({ c }) => c)
 }
 
-const toLab = (r: number, g: number, b: number) => {
-  const { l, a, b: bb } = lab(rgb(r, g, b))
-  return { L: l, A: a, B: bb }
-}
-
-export const deltaE = (a: string, b: string) => DeltaE.getDeltaE00(toLab(...threadRgb(a)), toLab(...threadRgb(b)))
-
-/** The colors ordered by perceptual distance (CIEDE2000) to `reference`, closest first. */
-export const sortByDeltaE = (colors: string[], reference: string) =>
-  colors
-    .map((c) => [c, deltaE(c, reference)] as const)
-    .sort((a, b) => a[1] - b[1])
-    .map(([c]) => c)
-
-/** Nearest-neighbor resample to a new size. */
-export function resample(cells: Uint8Array, from: number, to: number): Uint8Array {
-  if (from === to) return cells.slice()
-  const out = new Uint8Array(to * to)
-  for (let y = 0; y < to; y++) {
-    const sy = Math.floor(((y + 0.5) * from) / to)
-    for (let x = 0; x < to; x++) {
-      const sx = Math.floor(((x + 0.5) * from) / to)
-      out[y * to + x] = cells[sy * from + sx]
+/** Nearest-neighbor resample from fromW x fromH to toW x toH. */
+export function resample(cells: Uint8Array, fromW: number, fromH: number, toW: number, toH: number): Uint8Array {
+  if (fromW === toW && fromH === toH) return cells.slice()
+  const out = new Uint8Array(toW * toH)
+  for (let y = 0; y < toH; y++) {
+    const sy = Math.floor(((y + 0.5) * fromH) / toH)
+    for (let x = 0; x < toW; x++) {
+      const sx = Math.floor(((x + 0.5) * fromW) / toW)
+      out[y * toW + x] = cells[sy * fromW + sx]
     }
   }
   return out
+}
+
+/** Amount cut from each edge. */
+export interface Crop {
+  top: number
+  left: number
+  right: number
+  bottom: number
+}
+
+export const NO_CROP: Crop = { top: 0, left: 0, right: 0, bottom: 0 }
+
+/**
+ * Cut stitches from the edges, 1:1 (no resampling). A negative amount adds that many empty
+ * (no color) stitches on that side instead.
+ */
+export function cropCells(cells: Uint8Array, width: number, height: number, crop: Crop) {
+  const w = width - crop.left - crop.right
+  const h = height - crop.top - crop.bottom
+  const out = new Uint8Array(Math.max(0, w * h)).fill(NO_COLOR)
+  for (let y = 0; y < h; y++) {
+    const sy = y + crop.top
+    if (sy < 0 || sy >= height) continue
+    for (let x = 0; x < w; x++) {
+      const sx = x + crop.left
+      if (sx >= 0 && sx < width) out[y * w + x] = cells[sy * width + sx]
+    }
+  }
+  return { cells: out, width: w, height: h }
+}
+
+/**
+ * Move slot `from` to position `to`, shifting the others. The image looks the same (each color
+ * keeps its cells) but the slot numbers change, and those are what the machines receive.
+ */
+export function moveSlot({ cells, threads }: { cells: Uint8Array; threads: string[] }, from: number, to: number) {
+  const order = threads.map((_, i) => i)
+  order.splice(to, 0, ...order.splice(from, 1))
+  // order[newSlot] = oldSlot
+  const newSlotOf = new Uint8Array(order.length)
+  order.forEach((old, slot) => (newSlotOf[old] = slot))
+  return { cells: cells.map((c) => newSlotOf[c]), threads: order.map((old) => threads[old]), newSlotOf }
 }
 
 /** Paint the cells into RGBA pixels with the given threads. */
@@ -97,7 +169,7 @@ export function toRgba(cells: Uint8Array, threads: string[], out = new Uint8Clam
   return out
 }
 
-// --- url hash: `<rrggbb>-<rrggbb>-<rrggbb>-<rrggbb>.<size>.<base64url(deflate-raw(2-bit cells))>`
+// --- url hash: `<rrggbb>-<rrggbb>-<rrggbb>-<rrggbb>.<width>x<height>@<aspect>.<base64url(deflate-raw(2-bit cells))>`
 
 const pack = (cells: Uint8Array) => {
   const out = new Uint8Array(Math.ceil(cells.length / 4))
@@ -117,9 +189,11 @@ const toBase64Url = (bytes: Uint8Array) =>
 const fromBase64 = (s: string) =>
   Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))
 
-export async function encodeState({ size, cells, threads }: PatternState): Promise<string> {
+export async function encodeState({ width, height, aspect, cells, threads }: PatternState): Promise<string> {
   const data = await transform(pack(cells), new CompressionStream('deflate-raw'))
-  return `${threads.map((t) => t.slice(1)).join('-')}.${size}.${toBase64Url(data)}`
+  // aspect as a plain short number: 1.5, 1.25 (no dots inside parts but this one, which the regex expects)
+  const a = `${Math.round(aspect * 100) / 100}`.replace('.', ',')
+  return `${threads.map((t) => t.slice(1)).join('-')}.${width}x${height}@${a}.${toBase64Url(data)}`
 }
 
 const parseThreads = (s: string) => {
@@ -130,53 +204,97 @@ const parseThreads = (s: string) => {
   return threads as string[]
 }
 
-/** Accepts the current format and the older `<digits>.<size>.<data>` and `<digits>.<base64 png>` ones. */
-export async function decodeState(hash: string, sizes: number[]): Promise<PatternState> {
+/**
+ * Accepts the current format, the older ones without aspect (`<colors>.<w>x<h>.<data>`), square
+ * (`<colors>.<size>.<data>`, `<digits>.<size>.<data>`) and the first `<digits>.<base64 png>` one.
+ * Links without an aspect get the default, which is how they were drawn.
+ */
+export async function decodeState(hash: string): Promise<PatternState> {
   const parts = hash.replace(/^#/, '').split('.')
   const threads = parseThreads(parts[0])
   if (parts.length === 3) {
-    const size = Number(parts[1])
-    if (!sizes.includes(size)) throw new Error(`unsupported size ${parts[1]}`)
+    const m = /^(\d+)(?:x(\d+))?(?:@(\d+(?:,\d+)?))?$/.exec(parts[1])
+    const width = Number(m?.[1])
+    const height = Number(m?.[2] ?? m?.[1])
+    if (!validSize(width, height)) throw new Error(`unsupported size ${parts[1]}`)
+    const aspect = m?.[3] ? Number(m[3].replace(',', '.')) : DEFAULT_ASPECT
+    if (!validAspect(aspect)) throw new Error(`unsupported stitch ratio ${m?.[3]}`)
+    const n = width * height
     const bytes = await transform(fromBase64(parts[2]), new DecompressionStream('deflate-raw'))
-    if (bytes.length * 4 < size * size) throw new Error('truncated pattern')
-    return { size, cells: unpack(bytes, size * size), threads }
+    if (bytes.length * 4 < n) throw new Error('truncated pattern')
+    return { width, height, aspect, cells: unpack(bytes, n), threads }
   }
-  if (parts.length === 2) return decodeLegacyPng(fromBase64(parts[1]), threads, sizes)
+  if (parts.length === 2) return decodeLegacyPng(fromBase64(parts[1]), threads)
   throw new Error('unknown format')
 }
 
-function decodeLegacyPng(png: Uint8Array, threads: string[], sizes: number[]): PatternState {
+function decodeLegacyPng(png: Uint8Array, threads: string[]): PatternState {
   const img = UPNG.decode(png.buffer.slice(png.byteOffset, png.byteOffset + png.byteLength) as ArrayBuffer)
-  const size = img.width
-  if (img.height !== size || !sizes.includes(size)) throw new Error(`unsupported size ${img.width}x${img.height}`)
+  const { width, height } = img
+  if (!validSize(width, height)) throw new Error(`unsupported size ${width}x${height}`)
   const rgba = new Uint8Array(UPNG.toRGBA8(img)[0])
   const colors = threads.map(threadRgb)
   // pixels were thread colors; anything else (transparent) is no color
-  const cells = Uint8Array.from({ length: size * size }, (_, i) => {
+  const cells = Uint8Array.from({ length: width * height }, (_, i) => {
     const p = i * 4
     if (rgba[p + 3] !== 255) return NO_COLOR
     const slot = colors.findIndex(([r, g, b]) => rgba[p] === r && rgba[p + 1] === g && rgba[p + 2] === b)
     return slot === -1 ? NO_COLOR : slot
   })
-  return { size, cells, threads }
+  return { width, height, aspect: DEFAULT_ASPECT, cells, threads }
 }
 
 // --- image import
 
 /**
- * Reduce an image (RGBA, size x size) to slots and pick a yarn from the catalog for each.
+ * Reduce an image (RGBA, width x height) to slots and pick a yarn from the catalog for each.
  * Transparent pixels become slot 0. Otherwise slot 0 is the most used color (the background),
  * then by use. Each slot gets the nearest catalog yarn not already taken.
  */
+/**
+ * The image color behind each slot, as found by indexImage; null for a slot no image pixel uses
+ * (the transparent one, unused ones). Keeping it lets the image be redrawn at another size with the
+ * same slots (cellsFromImage).
+ */
+export type ImageColors = (Oklab | null)[]
+
+const ALPHA_CUTOFF = 128
+
+/** Each pixel to the slot with the nearest image color; transparent pixels to slot 0. */
+export function cellsFromImage(rgba: Uint8ClampedArray | Uint8Array, imageColors: ImageColors): Uint8Array {
+  const cells = new Uint8Array(rgba.length / 4)
+  const slots = imageColors.flatMap((c, slot) => (c ? [{ c, slot }] : []))
+  if (!slots.length) return cells
+  const memo = new Map<number, number>()
+  for (let i = 0; i < cells.length; i++) {
+    const p = i * 4
+    if (rgba[p + 3] < ALPHA_CUTOFF) continue
+    const key = (rgba[p] << 16) | (rgba[p + 1] << 8) | rgba[p + 2]
+    let slot = memo.get(key)
+    if (slot === undefined) {
+      const lab = rgbToOklab(rgba[p], rgba[p + 1], rgba[p + 2])
+      let best = Infinity
+      for (const s of slots) {
+        const d = oklabDistance(lab, s.c)
+        if (d < best) [best, slot] = [d, s.slot]
+      }
+      memo.set(key, slot!)
+    }
+    cells[i] = slot!
+  }
+  return cells
+}
+
 export function indexImage(
   rgba: Uint8ClampedArray | Uint8Array,
-  size: number,
+  width: number,
+  height: number,
   catalog: string[] = DEFAULT_CATALOG
-): PatternState {
-  const n = size * size
+): PatternState & { imageColors: ImageColors } {
+  const n = width * height
   const cells = new Uint8Array(n)
   const opaque: number[] = []
-  for (let i = 0; i < n; i++) if (rgba[i * 4 + 3] >= 128) opaque.push(i)
+  for (let i = 0; i < n; i++) if (rgba[i * 4 + 3] >= ALPHA_CUTOFF) opaque.push(i)
   const hasTransparent = opaque.length < n
 
   // quantize the opaque pixels only
@@ -193,20 +311,25 @@ export function indexImage(
   q.inds.forEach((ind) => uses[ind]++)
   const order = uses.map((_, i) => i).filter((i) => uses[i] > 0).sort((a, b) => uses[b] - uses[a])
   const first = hasTransparent ? 1 : 0
-  const slotOf = new Map(order.map((ind, k) => [ind, first + k]))
-  opaque.forEach((px, k) => (cells[px] = slotOf.get(q.inds[k])!))
+  const imageColors: ImageColors = new Array(SLOTS).fill(null)
+  order.forEach((ind, k) => {
+    const c = q.plte[ind].est.rgba as number
+    imageColors[first + k] = rgbToOklab(c & 255, (c >>> 8) & 255, (c >>> 16) & 255)
+  })
+  // pixels go to the nearest image color, the same rule as when redrawing at another size
+  cells.set(cellsFromImage(rgba, imageColors))
 
   // nearest free thread per slot, in slot order
   const threads = new Array<string | null>(SLOTS).fill(null)
   const taken = new Set<string>()
   order.forEach((ind, k) => {
     const c = q.plte[ind].est.rgba as number
-    const target = toLab(c & 255, (c >>> 8) & 255, (c >>> 16) & 255)
+    const target = rgbToOklab(c & 255, (c >>> 8) & 255, (c >>> 16) & 255)
     let best: string | null = null
     let bestDistance = Infinity
     for (const t of catalog) {
       if (taken.has(t)) continue
-      const d = DeltaE.getDeltaE00(target, toLab(...threadRgb(t)))
+      const d = oklabDistance(target, hexToOklab(t))
       if (d < bestDistance) [best, bestDistance] = [t, d]
     }
     // a catalog smaller than the colors found: keep the image color itself
@@ -218,5 +341,5 @@ export function indexImage(
   const free = [...catalog, ...DEFAULT_CATALOG].filter((t, i, a) => a.indexOf(t) === i && !taken.has(t))
   for (let s = 0; s < SLOTS; s++) if (threads[s] === null) threads[s] = free.shift()!
 
-  return { size, cells, threads: threads as string[] }
+  return { width, height, aspect: DEFAULT_ASPECT, cells, threads: threads as string[], imageColors }
 }
