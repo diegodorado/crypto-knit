@@ -53,15 +53,14 @@
               <i class="las la-file-upload"></i>
             </label>
             <input id="filepicker" type="file" accept="image/png, image/jpeg" />
-            <button id="downloadBtn" data-tooltip="Download pattern (PNG)">
-              <i class="las la-save"></i>
+            <button id="exportBtn" data-tooltip="Share and download">
+              <i class="las la-share-square"></i>
             </button>
-            <button id="exportBtn" data-tooltip="Export knit preview (JPG)">
-              <i class="las la-download"></i>
-            </button>
-            <button id="shareBtn" data-tooltip="Copy share link">
-              <i class="las la-share"></i>
-            </button>
+            <ul id="exportMenu" class="dropdown" role="menu" hidden>
+              <li role="menuitem" data-action="share"><span class="short"><i class="las la-link"></i></span>Copy share link</li>
+              <li role="menuitem" data-action="pattern"><span class="short"><i class="las la-save"></i></span>Download pattern (PNG)</li>
+              <li role="menuitem" data-action="preview"><span class="short"><i class="las la-image"></i></span>Download knit preview (JPG)</li>
+            </ul>
             <button id="machineBtn" data-tooltip="Machine"><i class="las la-cog"></i></button>
             <button id="serialBtn" data-tooltip="Serial">
               <i class="las la-plug"></i>

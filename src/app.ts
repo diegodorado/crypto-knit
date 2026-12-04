@@ -60,9 +60,8 @@ const ctx = getContext(canvas)
 const glslViewer = new GlslCanvas(glslCanvas, { preserveDrawingBuffer: true })
 const filepicker = $<HTMLInputElement>('filepicker')
 const serialBtn = $('serialBtn')
-const downloadBtn = $('downloadBtn')
 const exportBtn = $('exportBtn')
-const shareBtn = $('shareBtn')
+const exportMenu = $<HTMLUListElement>('exportMenu')
 const paletteBtns = [
   $('paletteBtn0'),
   $('paletteBtn1'),
@@ -356,14 +355,24 @@ const onExportClick = () =>
 
 const onShareClick = async () => {
   await saveStateNow()
-  const label = shareBtn.dataset.tooltip
   try {
     await navigator.clipboard.writeText(location.href)
-    shareBtn.dataset.tooltip = 'Link copied!'
+    setStatus('Share link copied')
   } catch {
-    shareBtn.dataset.tooltip = 'Could not copy the link'
+    setStatus('Could not copy the share link', 'error')
   }
-  setTimeout(() => (shareBtn.dataset.tooltip = label), 1500)
+}
+
+const toggleExportMenu = (open = exportMenu.hidden) => {
+  exportMenu.hidden = !open
+  exportBtn.classList.toggle('open', open)
+  if (open) exportMenu.style.top = `${exportBtn.offsetTop}px`
+}
+
+const EXPORT_ACTIONS: Record<string, () => void> = {
+  share: onShareClick,
+  pattern: onDownloadClick,
+  preview: onExportClick,
 }
 
 const getPattern = (): KnitPattern => ({ width, height, indexes: cells.slice() })
@@ -819,7 +828,20 @@ const init = () => {
   updateMachineUI()
   machineBtn.addEventListener('click', (e) => {
     e.stopPropagation()
+    toggleExportMenu(false)
     toggleMachineMenu()
+  })
+  exportBtn.addEventListener('click', (e) => {
+    e.stopPropagation()
+    toggleMachineMenu(false)
+    toggleExportMenu()
+  })
+  exportMenu.addEventListener('click', (e) => {
+    e.stopPropagation()
+    const li = (e.target as HTMLElement).closest('li')
+    if (!li) return
+    toggleExportMenu(false)
+    EXPORT_ACTIONS[li.dataset.action!]?.()
   })
   machineMenu.addEventListener('click', (e) => {
     e.stopPropagation()
@@ -830,12 +852,14 @@ const init = () => {
   })
   document.addEventListener('click', () => {
     toggleMachineMenu(false)
+    toggleExportMenu(false)
     if (!pointerFromPicker) closeThreadPicker()
     pointerFromPicker = false
   })
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return
     toggleMachineMenu(false)
+    toggleExportMenu(false)
     // first Escape leaves the yarn editor, the next one closes the picker
     if (sizeStart) cancelSize()
     else if (editingYarn) closeYarnEditor()
@@ -865,9 +889,6 @@ const init = () => {
 
   filepicker.addEventListener('change', handleFileChange)
   serialBtn.addEventListener('click', onSerialClick)
-  downloadBtn.addEventListener('click', onDownloadClick)
-  exportBtn.addEventListener('click', onExportClick)
-  shareBtn.addEventListener('click', onShareClick)
   paletteBtns.forEach(setupPaletteButton)
 
   const swatchThread = (e: Event) =>
