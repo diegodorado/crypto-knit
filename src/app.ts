@@ -1,33 +1,19 @@
-import UPNG from '@pdf-lib/upng'
-import DeltaE from 'delta-e'
-import { lab, rgb, color } from 'd3-color'
 import knitShader from './knit.frag?raw'
 import './app.sass'
 import { Passap } from './machines/passap.ts'
 import { Brother, BROTHER_MODELS } from './machines/brother.ts'
 import type { KnitPattern, Machine, StatusLevel } from './machines/types.ts'
+import {
+  DEFAULT_THREADS,
+  THREAD_COLORS,
+  decodeState,
+  encodeState,
+  indexImage,
+  resample,
+  toRgba,
+} from './pattern.ts'
 
-const hex2lab = (hex: string) => {
-  const { l, a, b } = lab(hex)
-  return { L: l, A: a, B: b }
-}
-
-const colorDistance = (hex1: string, hex2: string) => {
-  return DeltaE.getDeltaE00(hex2lab(hex1), hex2lab(hex2))
-}
-
-// constants
 const CANVAS_SIZES = [32, 48, 64, 96, 128]
-const THREAD_COLORS = [
-  '#111111',
-  '#55ffff',
-  '#ff55ff',
-  '#fafafa',
-  '#ff0000',
-  '#38ee88',
-  '#4ba322',
-  '#bc898b',
-]
 
 // custom $ simple function
 const $ = <T extends HTMLElement>(id: string) => {
@@ -77,7 +63,6 @@ const machineBtn = $('machineBtn')
 const machineMenu = $<HTMLUListElement>('machineMenu')
 const statusEl = $('status')
 
-// app state
 const setStatus = (message: string, level: StatusLevel = 'info') => {
   if (level === 'debug') {
     console.debug(message)
@@ -94,27 +79,38 @@ const machines: Machine[] = [
 ]
 const findMachine = (id: string | null) => machines.find((m) => m.id === id)
 let machine: Machine = findMachine(localStorage.getItem('machine')) ?? machines[0]
+
+// the pattern: the source of truth, the canvas only shows it
+let size = CANVAS_SIZES[0]
+let cells = new Uint8Array(size * size)
+let threads = [...DEFAULT_THREADS]
+
+// ui state
 let mouseDown = false
 let paletteConfigOn = false
 let x = 0
 let y = 0
-let mouseX = 0
-let mouseY = 0
 let cellWidth: number
 let cellHeight: number
-let canvasSizeIndex = 0
 let paletteIndex = 0
-// image data
-let imageData: ImageData | null = null
 
-const threadIndexes = [0, 1, 2, 3]
-const getPngPalette = () =>
-  threadIndexes
-    .map((i) => {
-      const { r, g, b } = rgb(THREAD_COLORS[i])
-      return [r, g, b]
-    })
-    .flat()
+/** Draw the pattern on a 2d context of the pattern's size. */
+const drawPattern = (context: CanvasRenderingContext2D) => {
+  const image = context.createImageData(size, size)
+  toRgba(cells, threads, image.data)
+  context.putImageData(image, 0, 0)
+}
+
+const updateTextureUniform = () => {
+  glslViewer.setUniform('u_tex0', canvas.toDataURL())
+}
+
+/** Redraw the canvas (and the knit preview) from the pattern. */
+const render = () => {
+  if (paletteConfigOn) drawPaletteConfigColors()
+  else drawPattern(ctx)
+  updateTextureUniform()
+}
 
 const updateCursorSize = () => {
   const { clientWidth, clientHeight, width, height } = canvas
@@ -126,37 +122,19 @@ const updateCursorSize = () => {
   cursor.style.height = `${Math.floor(cellHeight)}px`
 }
 
-const handleCanvasMouseDown = () => {
+const handleCanvasMouseDown = (ev: MouseEvent) => {
+  moveCursor(ev)
   mouseDown = true
   if (paletteConfigOn) {
-    const size = CANVAS_SIZES[canvasSizeIndex]
-    const cellSize = size / 4
-
-    const i = Math.floor(y / cellSize) * 4 + Math.floor(x / cellSize)
-
+    const i = Math.floor(y / (size / 4)) * 4 + Math.floor(x / (size / 4))
     // change the thread if not out of bounds and not used already
-    if (i < THREAD_COLORS.length && !threadIndexes.includes(i)) {
-      recolor(THREAD_COLORS[threadIndexes[paletteIndex]], THREAD_COLORS[i])
-      threadIndexes[paletteIndex] = i
+    if (i < THREAD_COLORS.length && !threads.includes(i)) {
+      threads[paletteIndex] = i
       updateSelectedColor()
+      saveState()
     }
   } else {
     paintCell()
-  }
-}
-
-// repaint the pixels of one thread color in the pattern saved while editing the palette
-const recolor = (from: string, to: string) => {
-  if (!imageData) return
-  const f = rgb(from)
-  const t = rgb(to)
-  const d = imageData.data
-  for (let p = 0; p < d.length; p += 4) {
-    if (d[p + 3] === 255 && d[p] === f.r && d[p + 1] === f.g && d[p + 2] === f.b) {
-      d[p] = t.r
-      d[p + 1] = t.g
-      d[p + 2] = t.b
-    }
   }
 }
 
@@ -164,9 +142,20 @@ const handleCanvasMouseUp = () => {
   mouseDown = false
 }
 
+/** Track the cell under the mouse; returns whether it changed. */
+const moveCursor = (ev: MouseEvent) => {
+  const newX = clamp(Math.floor(ev.offsetX / cellWidth), 0, size - 1)
+  const newY = clamp(Math.floor(ev.offsetY / cellHeight), 0, size - 1)
+  if (x === newX && y === newY) return false
+  x = newX
+  y = newY
+  cursor.style.top = `${canvas.offsetTop + y * cellHeight}px`
+  cursor.style.left = `${canvas.offsetLeft + x * cellWidth}px`
+  return true
+}
+
 const handleCanvasMouseMove = (ev: MouseEvent) => {
-  mouseX = ev.offsetX
-  mouseY = ev.offsetY
+  if (moveCursor(ev) && mouseDown && !paletteConfigOn) paintCell()
 }
 
 const handleCanvasMouseEnter = () => {
@@ -178,190 +167,69 @@ const handleCanvasMouseLeave = () => {
 }
 
 const paintCell = () => {
-  ctx.fillRect(x, y, 1, 1)
-  updateTextureUniform()
+  const i = y * size + x
+  if (cells[i] === paletteIndex) return
+  cells[i] = paletteIndex
+  render()
   saveState()
 }
 
-const loadIndexedImage = (img) => {
-  const colors = img.tabs.PLTE.reduce((acc, _, index, array) => {
-    if (index % 3 === 0) {
-      const hex = color(
-        `rgb(${array.slice(index, index + 3).join(',')})`
-      )?.formatHex()
-      acc.push(hex)
-    }
-    return acc
-  }, [])
-
-  // auto pick thread colors based on closest
-  // color distances
-  const taken: number[] = []
-  colors.forEach((color, i) => {
-    let minDistance: number | undefined
-
-    for (let j = 1; j < THREAD_COLORS.length; j++) {
-      const distance = colorDistance(THREAD_COLORS[j], color)
-      if (
-        !taken.includes(j) &&
-        (minDistance === undefined || distance < minDistance)
-      ) {
-        minDistance = distance
-        threadIndexes[i] = j
-        taken.push(j)
-      }
-    }
-  })
-
-  // override palette
-  img.tabs.PLTE = getPngPalette()
-  //remove transparency
-  img.tabs.tRNS = [255, 255, 255, 255]
-
-  // get the image data buffer
-  const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height)
-
-  // convert to RGBA
-  const buf8 = new Uint8Array(UPNG.toRGBA8(img)[0])
-
-  imageData.data.set(buf8)
-  ctx.putImageData(imageData, 0, 0)
-
-  updateTextureUniform()
-  updateSelectedColor()
-}
-
-const handleFileChange = (ev: Event) => {
-  if (ev.target === null) return
-
-  const target = ev.target as HTMLInputElement
-
-  if (target.files === null || target.files.length === 0) return
-
-  const [file] = target.files
-
-  const reader = new FileReader()
-
-  // load to image to get it's width/height
+const handleFileChange = () => {
+  const [file] = filepicker.files ?? []
+  if (!file) return
+  const url = URL.createObjectURL(file)
   const img = new Image()
   img.onload = () => {
-    const size = CANVAS_SIZES[canvasSizeIndex]
-    ctx.clearRect(0, 0, size, size)
-    // draw image into the canvas
-    ctx.drawImage(img, 0, 0, size, size)
-
-    // extract canvas image data
-    const imageData = ctx.getImageData(0, 0, size, size)
-
-    // re-encode to 4 color PNG
-    const data = UPNG.encode([imageData.data.buffer], size, size, 4)
-
-    // re-decode PNG data
-    const png = UPNG.decode(data)
-
-    loadIndexedImage(png)
-
-    // save the state
+    URL.revokeObjectURL(url)
+    // scale the image to the pattern size, then reduce it to slots
+    const tmp = document.createElement('canvas')
+    tmp.width = tmp.height = size
+    const tmpCtx = getContext(tmp)
+    tmpCtx.drawImage(img, 0, 0, size, size)
+    const imported = indexImage(tmpCtx.getImageData(0, 0, size, size).data, size)
+    cells = imported.cells
+    threads = imported.threads
+    updateSelectedColor()
+    render()
     saveState()
   }
-  // this is to setup loading the image
-  reader.onloadend = (ev) => {
-    img.src = ev.target?.result as string
-  }
-  // this is to read the file
-  reader.readAsDataURL(file)
-  // remove the file so onchange event
-  // still triggers if we pick the same file
+  img.onerror = () => setStatus(`Could not load ${file.name}`, 'error')
+  img.src = url
+  // reset so picking the same file again still triggers change
   filepicker.value = ''
 }
 
-const changeCanvasSize = (index: number) => {
-  canvasSizeIndex = index
-  const size = CANVAS_SIZES[index]
-
-  // Create a new canvas with the desired size
-  const tmpCanvas = document.createElement('canvas')
-  tmpCanvas.width = size
-  tmpCanvas.height = size
-  const tmpCtx = tmpCanvas.getContext('2d')
-
-  if (tmpCtx === null) return
-
-  // Draw the original canvas onto the new canvas, scaling it up
-  tmpCtx.imageSmoothingEnabled = false
-  tmpCtx.drawImage(canvas, 0, 0, size, size)
-
-  // Replace the original canvas with the scaled canvas
-  canvas.width = size
-  canvas.height = size
+const setCanvasSize = (newSize: number) => {
+  cells = resample(cells, size, newSize)
+  size = newSize
+  canvas.width = canvas.height = size
   canvasSizeSpan.innerText = `${size}`
-
-  ctx.drawImage(tmpCanvas, 0, 0, size, size)
-
-  updateTextureUniform()
-  updateSelectedColor()
+  render()
   updateCursorSize()
 }
 
-const base64ToArrayBuffer = (base64: string) => {
-  const binary_string = atob(base64)
-  const len = binary_string.length
-  const bytes = new Uint8Array(len)
-  for (let i = 0; i < len; i++) {
-    bytes[i] = binary_string.charCodeAt(i)
-  }
-  return bytes.buffer
-}
-
-// maybe it would be better to have a isDirty approach
-let saveId = null
+// the pattern lives in the url hash, see encodeState
+let saveId: ReturnType<typeof setTimeout> | undefined
 
 const saveState = () => {
-  if (saveId) {
-    clearTimeout(saveId)
-  }
-  saveId = setTimeout(saveStateDelayed, 500)
+  clearTimeout(saveId)
+  saveId = setTimeout(saveStateNow, 500)
 }
 
-const updateTextureUniform = () => {
-  const dataUrl = canvas.toDataURL()
-  glslViewer.setUniform('u_tex0', dataUrl)
+const saveStateNow = async () => {
+  clearTimeout(saveId)
+  const hash = await encodeState({ size, cells, threads })
+  window.history.replaceState(null, '', `#${hash}`)
 }
 
-// state in the url hash: `#<thread indexes>.<base64 png>`
-const saveStateDelayed = () => {
-  if (saveId) clearTimeout(saveId)
-  saveId = null
-  if (paletteConfigOn) return
-  const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height)
-  const data = UPNG.encode(
-    [imageData.data.buffer],
-    canvas.width,
-    canvas.height,
-    4
-  )
-  const str = btoa(String.fromCharCode(...new Uint8Array(data)))
-
-  // push the state
-  window.history.replaceState(null, '', `#${threadIndexes.join('')}.${str}`)
-}
-
-const tryLoadState = () => {
-  const match = location.hash.match(/^#(\d{4})\.(.+)$/)
-  if (!match) return
+const tryLoadState = async () => {
+  if (location.hash.length < 2) return
   try {
-    const threads = [...match[1]].map(Number)
-    const img = UPNG.decode(base64ToArrayBuffer(match[2]))
-    const sizeIndex = CANVAS_SIZES.indexOf(img.width)
-    if (sizeIndex === -1 || img.width !== img.height) throw new Error(`unsupported size ${img.width}x${img.height}`)
-    if (threads.some((t) => t >= THREAD_COLORS.length)) throw new Error('unknown thread color')
-    threads.forEach((t, i) => (threadIndexes[i] = t))
-    changeCanvasSize(sizeIndex)
-    // the png colors are already the thread colors
-    const imageData = ctx.getImageData(0, 0, img.width, img.height)
-    imageData.data.set(new Uint8Array(UPNG.toRGBA8(img)[0]))
-    ctx.putImageData(imageData, 0, 0)
-    updateTextureUniform()
+    const state = await decodeState(location.hash, CANVAS_SIZES)
+    threads = state.threads
+    size = state.size
+    cells = state.cells
+    setCanvasSize(size)
     updateSelectedColor()
   } catch (e) {
     setStatus(`Could not load the shared pattern: ${(e as Error).message}`, 'warn')
@@ -375,13 +243,19 @@ const downloadDataUrl = (filename: string, url: string) => {
   link.click()
 }
 
-const onDownloadClick = () => downloadDataUrl('pattern.png', canvas.toDataURL())
+const onDownloadClick = () => {
+  // from the pattern, even while the palette editor is shown
+  const tmp = document.createElement('canvas')
+  tmp.width = tmp.height = size
+  drawPattern(getContext(tmp))
+  downloadDataUrl('pattern.png', tmp.toDataURL())
+}
 
 const onExportClick = () =>
   downloadDataUrl('knit.jpg', glslCanvas.toDataURL('image/jpeg', 1.0))
 
 const onShareClick = async () => {
-  saveStateDelayed()
+  await saveStateNow()
   const label = shareBtn.dataset.tooltip
   try {
     await navigator.clipboard.writeText(location.href)
@@ -392,31 +266,7 @@ const onShareClick = async () => {
   setTimeout(() => (shareBtn.dataset.tooltip = label), 1500)
 }
 
-// read the canvas as palette indexes (row-major, top row first)
-const getPattern = (): KnitPattern => {
-  // create a 32bit palette to match image data as 32bit pixels
-  const palette = getPngPalette()
-  const pal32 = new Uint32Array([
-    (255 << 24) | (palette[2] << 16) | (palette[1] << 8) | palette[0],
-    (255 << 24) | (palette[5] << 16) | (palette[4] << 8) | palette[3],
-    (255 << 24) | (palette[8] << 16) | (palette[7] << 8) | palette[6],
-    (255 << 24) | (palette[11] << 16) | (palette[10] << 8) | palette[9],
-  ])
-
-  // get the image data buffer
-  const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height)
-
-  // read the image data buffer as uint32 (rgba)
-  const buf32 = new Uint32Array(imageData.data.buffer)
-
-  // transform from full color to indexed color
-  const indexes = Uint8Array.from(buf32, (a) => {
-    const i = pal32.indexOf(a)
-    return i !== -1 ? i : 0
-  })
-
-  return { width: canvas.width, height: canvas.height, indexes }
-}
+const getPattern = (): KnitPattern => ({ width: size, height: size, indexes: cells.slice() })
 
 const updateSerialBtn = () => {
   serialBtn.dataset.tooltip = machine.connected
@@ -491,68 +341,49 @@ const changeMachine = async (id: string) => {
   if (navigator.serial) await tryConnectSerial()
 }
 
-const changePaletteIndex = (i) => {
+const changePaletteIndex = (i: number) => {
   paletteIndex = i
   updateSelectedColor()
 }
 
 const updateSelectedColor = () => {
-  paletteBtns.forEach((btn) => btn.classList.remove('selected'))
-  paletteBtns[paletteIndex].classList.add('selected')
-
-  const colors = threadIndexes.map((i) => THREAD_COLORS[i])
-
-  paletteBtns.forEach((btn, i) => (btn.style.cssText = `background-color:${colors[i]}`))
-  const currentColor = colors[paletteIndex]
-  ctx.fillStyle = currentColor
-  cursor.style.background = currentColor
+  paletteBtns.forEach((btn, i) => {
+    btn.classList.toggle('selected', i === paletteIndex)
+    btn.style.backgroundColor = THREAD_COLORS[threads[i]]
+  })
+  cursor.style.background = THREAD_COLORS[threads[paletteIndex]]
 }
 
 const drawPaletteConfigColors = () => {
-  const size = CANVAS_SIZES[canvasSizeIndex]
   const cellSize = size / 4
 
-  // clear canvas
   ctx.fillStyle = 'black'
   ctx.fillRect(0, 0, size, size)
 
   THREAD_COLORS.forEach((c, i) => {
-    const x = (i % 4) * cellSize
-    const y = Math.floor(i / 4) * cellSize
     ctx.fillStyle = c
-    ctx.fillRect(x, y, cellSize, cellSize)
+    ctx.fillRect((i % 4) * cellSize, Math.floor(i / 4) * cellSize, cellSize, cellSize)
   })
-
-  updateTextureUniform()
 }
 
 const togglePaletteConfig = () => {
   paletteConfigOn = !paletteConfigOn
-  if (paletteConfigOn) {
-    // save the image data buffer
-    imageData = ctx.getImageData(0, 0, canvas.width, canvas.height)
-    drawPaletteConfigColors()
-    app.classList.add('paletteConfigOn')
-  } else {
-    ctx.putImageData(imageData, 0, 0)
-
-    updateTextureUniform()
-    updateSelectedColor()
-    app.classList.remove('paletteConfigOn')
-    saveState()
-  }
+  app.classList.toggle('paletteConfigOn', paletteConfigOn)
+  render()
 }
 
 const onDecreaseCanvasSize = () => {
-  if (canvasSizeIndex > 0) {
-    changeCanvasSize(canvasSizeIndex - 1)
+  const i = CANVAS_SIZES.indexOf(size)
+  if (i > 0) {
+    setCanvasSize(CANVAS_SIZES[i - 1])
     saveState()
   }
 }
 
 const onIncreaseCanvasSize = () => {
-  if (canvasSizeIndex < CANVAS_SIZES.length - 1) {
-    changeCanvasSize(canvasSizeIndex + 1)
+  const i = CANVAS_SIZES.indexOf(size)
+  if (i < CANVAS_SIZES.length - 1) {
+    setCanvasSize(CANVAS_SIZES[i + 1])
     saveState()
   }
 }
@@ -587,16 +418,11 @@ const init = () => {
     tryConnectSerial()
   }
 
-  updateSelectedColor()
-  changeCanvasSize(canvasSizeIndex)
-  updateCursorSize()
-
   // Load only the Fragment Shader
   glslViewer.load(knitShader)
 
-  updateTextureUniform()
-
-  ctx.imageSmoothingEnabled = false
+  updateSelectedColor()
+  setCanvasSize(size)
 
   const resizeObserver = new ResizeObserver(onResize)
   resizeObserver.observe(canvas, { box: 'content-box' })
@@ -627,21 +453,8 @@ const init = () => {
   window.addEventListener(
     'keydown',
     (e: KeyboardEvent) => {
-      switch (e.code) {
-        case 'Digit1':
-          paletteIndex = 0
-          break
-        case 'Digit2':
-          paletteIndex = 1
-          break
-        case 'Digit3':
-          paletteIndex = 2
-          break
-        case 'Digit4':
-          paletteIndex = 3
-          break
-      }
-      updateSelectedColor()
+      const digit = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code)
+      if (digit !== -1) changePaletteIndex(digit)
     },
     true
   )
@@ -650,32 +463,10 @@ const init = () => {
 
   // deshabilitar click derecho ( menu contextual)
   // window.oncontextmenu = (ev) => ev.preventDefault()
-
-  // setup an update loop
-  const raf = () => {
-    onUpdate()
-    requestAnimationFrame(raf)
-  }
-  requestAnimationFrame(raf)
 }
 
 const onResize = () => {
   updateCursorSize()
-}
-
-const onUpdate = () => {
-  const newX = clamp(Math.floor(mouseX / cellWidth), 0, canvas.width - 1)
-  const newY = clamp(Math.floor(mouseY / cellHeight), 0, canvas.height - 1)
-
-  if (x !== newX || y !== newY) {
-    x = newX
-    y = newY
-    cursor.style.top = `${canvas.offsetTop + y * cellHeight}px`
-    cursor.style.left = `${canvas.offsetLeft + x * cellWidth}px`
-    if (mouseDown && !paletteConfigOn) {
-      paintCell()
-    }
-  }
 }
 
 init()

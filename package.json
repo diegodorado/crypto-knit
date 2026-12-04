@@ -8,7 +8,7 @@
     "start": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --experimental-transform-types --no-warnings test/brother-fdd.test.ts",
+    "test": "node --experimental-transform-types --no-warnings test/brother-fdd.test.ts && node --experimental-transform-types --no-warnings test/pattern.test.ts",
     "upload": "dotenv -- bash -c 'ncftpput -z -R -v -m -u \"$FTPUSR\" -p \"$FTPPWD\"  ftp.ceiborg.com /public_html/cryptoknit dist/*'"
   },
   "devDependencies": {
