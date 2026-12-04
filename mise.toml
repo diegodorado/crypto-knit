@@ -1,0 +1,6 @@
+[tools]
+node = "22.19.0"
+
+[settings]
+# runs `corepack enable` when node is installed, so `yarn` uses the version in package.json
+node.corepack = true
