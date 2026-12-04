@@ -31,7 +31,7 @@ h1
   &.error
     color: #ff5555
 
-#toolbar
+.toolbar
   #serialBtn.connected
     color: #38ee88
 
@@ -42,7 +42,7 @@ h1
       background: #fafafa
       color: #111
 
-  // tooltip, to the left of the toolbar
+  // tooltip, outside the toolbar: left of the left one, right of the right one
   [data-tooltip]
     position: relative
     &:hover:not(.open)::before
@@ -61,9 +61,14 @@ h1
       pointer-events: none
       z-index: 2000
 
-  // thread colors, a grid floating left of the palette slot being changed
+  &.right [data-tooltip]:hover:not(.open)::before
+    right: auto
+    left: calc(100% + 8px)
+
+  // thread colors, a grid floating left of the color toolbar
   .picker
     position: absolute
+    top: 0
     right: calc(100% + 8px)
     z-index: 2000
     &[hidden]
@@ -71,14 +76,66 @@ h1
     #threadSwatches
       display: grid
       grid-template-columns: repeat(4, 48px)
+    #yarnEditor
+      width: 192px
+      margin-top: 8px
+      &[hidden]
+        display: none
+      #svArea, #hueBar
+        position: relative
+        border: 1px solid #fafafa
+        box-sizing: border-box
+        cursor: crosshair
+        touch-action: none
+      #svArea
+        height: 144px
+      #hueBar
+        height: 24px
+        margin-top: 8px
+        background: linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00)
+      #svMarker, #hueMarker
+        position: absolute
+        pointer-events: none
+        border: 2px solid #fafafa
+        box-shadow: 0 0 0 1px #111
+      #svMarker
+        width: 10px
+        height: 10px
+        border-radius: 50%
+        transform: translate(-50%, -50%)
+      #hueMarker
+        top: -3px
+        bottom: -3px
+        width: 4px
+        transform: translateX(-50%)
+      .row
+        display: flex
+        margin-top: 8px
+        button
+          flex: none
+          width: 48px
+      #hexInput
+        flex: 1
+        min-width: 0
+        height: 48px
+        box-sizing: border-box
+        padding: 0 8px
+        border: 1px solid #fafafa
+        background: #111
+        color: #fafafa
+        font: 18px Inconsolata
+        outline: none
     .swatch
       flex: none
+      &.add
+        font-size: 24px
       &.selected
         box-shadow: inset 0 0 0 2px #111, inset 0 0 0 4px #fafafa
 
+  // machine menu, right of the right toolbar
   .dropdown
     position: absolute
-    right: calc(100% + 8px)
+    left: calc(100% + 8px)
     margin: 0
     padding: 0
     list-style: none
@@ -144,13 +201,17 @@ h1
   height: 100%
 
 
-#toolbar
+.toolbar
   padding: 0
   position: absolute
-  left: -64px
+  top: 0
   width: 48px
   display: flex
   flex-direction: column
+  &.left
+    left: -64px
+  &.right
+    right: -64px
 
   .palette
     position: relative

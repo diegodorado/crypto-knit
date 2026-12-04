@@ -29,7 +29,28 @@
         <div id="progress"></div>
 
         <div id="canvasWrapper">
-          <div id="toolbar">
+          <!-- colors and drawing tools -->
+          <div id="colorBar" class="toolbar left">
+            <button class="palette" id="paletteBtn0" data-tooltip="Right click or long press: change color"></button>
+            <button class="palette" id="paletteBtn1" data-tooltip="Right click or long press: change color"></button>
+            <button class="palette" id="paletteBtn2" data-tooltip="Right click or long press: change color"></button>
+            <button class="palette" id="paletteBtn3" data-tooltip="Right click or long press: change color"></button>
+            <div id="threadPicker" class="picker" hidden>
+              <div id="threadSwatches"></div>
+              <div id="yarnEditor" hidden>
+                <div id="svArea"><span id="svMarker"></span></div>
+                <div id="hueBar"><span id="hueMarker"></span></div>
+                <div class="row">
+                  <input id="hexInput" maxlength="7" spellcheck="false" autocomplete="off" />
+                  <button id="yarnOkBtn" data-tooltip="Add yarn"><i class="las la-check"></i></button>
+                  <button id="yarnCancelBtn" data-tooltip="Cancel"><i class="las la-times"></i></button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- files, machine, canvas size -->
+          <div id="toolbar" class="toolbar right">
             <label for="filepicker" id="filepicker-label" data-tooltip="Load image">
               <i class="las la-file-upload"></i>
             </label>
@@ -48,14 +69,6 @@
               <i class="las la-plug"></i>
             </button>
             <ul id="machineMenu" class="dropdown" role="menu" hidden></ul>
-            <br />
-            <button class="palette" id="paletteBtn0" data-tooltip="Right click or long press: change color"></button>
-            <button class="palette" id="paletteBtn1" data-tooltip="Right click or long press: change color"></button>
-            <button class="palette" id="paletteBtn2" data-tooltip="Right click or long press: change color"></button>
-            <button class="palette" id="paletteBtn3" data-tooltip="Right click or long press: change color"></button>
-            <div id="threadPicker" class="picker" hidden>
-              <div id="threadSwatches"></div>
-            </div>
             <br />
             <button id="canvasSizeBtn0">
               <i class="las la-minus"></i>

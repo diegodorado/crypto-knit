@@ -1,11 +1,14 @@
 import knitShader from './knit.frag?raw'
+import { type Hsv, hexToHsv, hsvToHex } from './color.ts'
 import './app.sass'
 import { Passap } from './machines/passap.ts'
 import { Brother, BROTHER_MODELS } from './machines/brother.ts'
 import type { KnitPattern, Machine, StatusLevel } from './machines/types.ts'
 import {
   DEFAULT_THREADS,
-  THREAD_COLORS,
+  DEFAULT_CATALOG,
+  normalizeColor,
+  sortByDeltaE,
   pickThread,
   decodeState,
   encodeState,
@@ -57,6 +60,14 @@ const paletteBtns = [
 ]
 const threadPicker = $('threadPicker')
 const threadSwatches = $('threadSwatches')
+const yarnEditor = $('yarnEditor')
+const svArea = $('svArea')
+const svMarker = $('svMarker')
+const hueBar = $('hueBar')
+const hueMarker = $('hueMarker')
+const hexInput = $<HTMLInputElement>('hexInput')
+const yarnOkBtn = $('yarnOkBtn')
+const yarnCancelBtn = $('yarnCancelBtn')
 const canvasSizeBtn0 = $('canvasSizeBtn0')
 const canvasSizeSpan = $('canvasSizeSpan')
 const canvasSizeBtn1 = $('canvasSizeBtn1')
@@ -86,10 +97,30 @@ let size = CANVAS_SIZES[0]
 let cells = new Uint8Array(size * size)
 let threads = [...DEFAULT_THREADS]
 
+// the user's yarns: what the picker offers. Starts as DEFAULT_CATALOG, kept in localStorage.
+const loadCatalog = () => {
+  try {
+    const saved = JSON.parse(localStorage.getItem('yarns') ?? 'null')
+    const colors = Array.isArray(saved) ? saved.map((c) => normalizeColor(String(c))).filter(Boolean) : []
+    if (colors.length) return [...new Set(colors as string[])]
+  } catch {
+    // ignore a broken entry
+  }
+  return [...DEFAULT_CATALOG]
+}
+let catalog = loadCatalog()
+
+const addYarn = (color: string) => {
+  const c = normalizeColor(color)
+  if (!c || catalog.includes(c)) return
+  catalog = [...catalog, c]
+  localStorage.setItem('yarns', JSON.stringify(catalog))
+}
+
 // ui state
 let mouseDown = false
 /** Threads shown while choosing a color in the picker; null when not previewing. */
-let previewThreads: number[] | null = null
+let previewThreads: string[] | null = null
 let x = 0
 let y = 0
 let cellWidth: number
@@ -179,7 +210,7 @@ const handleFileChange = () => {
     tmp.width = tmp.height = size
     const tmpCtx = getContext(tmp)
     tmpCtx.drawImage(img, 0, 0, size, size)
-    const imported = indexImage(tmpCtx.getImageData(0, 0, size, size).data, size)
+    const imported = indexImage(tmpCtx.getImageData(0, 0, size, size).data, size, catalog)
     cells = imported.cells
     threads = imported.threads
     updateSelectedColor()
@@ -345,24 +376,33 @@ const updateSelectedColor = () => {
   const shown = shownThreads()
   paletteBtns.forEach((btn, i) => {
     btn.classList.toggle('selected', i === paletteIndex)
-    btn.style.backgroundColor = THREAD_COLORS[shown[i]]
+    btn.style.backgroundColor = shown[i]
   })
-  cursor.style.background = THREAD_COLORS[shown[paletteIndex]]
+  cursor.style.background = shown[paletteIndex]
   updateThreadPicker()
 }
 
-// --- thread picker: a grid of every thread color, left of the palette slot being changed.
+// --- thread picker: a grid of every yarn, floating left of the color toolbar, at its top.
 // Hovering a color previews it (swapping with the slot that uses it, if any), clicking keeps it.
+
+/** Catalog swatches, closest to the slot's current yarn first, then the add button. */
+const renderSwatches = () => {
+  threadSwatches.innerHTML =
+    sortByDeltaE(catalog, threads[paletteIndex])
+      .map((c) => `<button class="swatch" data-thread="${c}" style="background-color:${c}"></button>`)
+      .join('') +
+    `<button class="swatch add" data-tooltip="Add a yarn"><i class="las la-plus"></i></button>`
+}
 
 const updateThreadPicker = () => {
   if (threadPicker.hidden) return
   const current = shownThreads()[paletteIndex]
   for (const swatch of threadSwatches.children as HTMLCollectionOf<HTMLElement>) {
-    swatch.classList.toggle('selected', Number(swatch.dataset.thread) === current)
+    swatch.classList.toggle('selected', swatch.dataset.thread === current)
   }
 }
 
-const setPreview = (next: number[] | null) => {
+const setPreview = (next: string[] | null) => {
   previewThreads = next && next.some((t, i) => t !== threads[i]) ? next : null
   updateSelectedColor()
   render()
@@ -371,19 +411,20 @@ const setPreview = (next: number[] | null) => {
 const openThreadPicker = (slot: number) => {
   changePaletteIndex(slot)
   threadPicker.hidden = false
-  threadPicker.style.top = `${paletteBtns[slot].offsetTop}px`
   paletteBtns.forEach((btn, i) => btn.classList.toggle('open', i === slot))
+  renderSwatches()
   updateThreadPicker()
 }
 
 const closeThreadPicker = () => {
   if (threadPicker.hidden) return
+  closeYarnEditor()
   threadPicker.hidden = true
   paletteBtns.forEach((btn) => btn.classList.remove('open'))
   if (previewThreads) setPreview(null)
 }
 
-const pickThreadColor = (thread: number) => {
+const pickThreadColor = (thread: string) => {
   const next = pickThread(threads, paletteIndex, thread)
   previewThreads = null
   if (next.some((t, i) => t !== threads[i])) {
@@ -393,6 +434,64 @@ const pickThreadColor = (thread: number) => {
   closeThreadPicker()
   updateSelectedColor()
   render()
+}
+
+// --- yarn editor: opened by [+], previews the color on the canvas while it is chosen
+
+let editingYarn = false
+/** A press that started in the picker; its click must not close the picker, wherever it ends. */
+let pointerFromPicker = false
+let editorHsv: Hsv = { h: 0, s: 0, v: 0 }
+
+const editorColor = () => hsvToHex(editorHsv)
+
+const updateYarnEditor = (fromHexInput = false) => {
+  const { h, s, v } = editorHsv
+  svArea.style.background = `linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, transparent), hsl(${h}, 100%, 50%)`
+  svMarker.style.left = `${s * 100}%`
+  svMarker.style.top = `${(1 - v) * 100}%`
+  hueMarker.style.left = `${(h / 360) * 100}%`
+  const color = editorColor()
+  if (!fromHexInput) hexInput.value = color
+  setPreview(pickThread(threads, paletteIndex, color))
+}
+
+const openYarnEditor = () => {
+  editingYarn = true
+  editorHsv = hexToHsv(threads[paletteIndex])
+  yarnEditor.hidden = false
+  updateYarnEditor()
+}
+
+const closeYarnEditor = () => {
+  if (!editingYarn) return
+  editingYarn = false
+  yarnEditor.hidden = true
+  setPreview(null)
+}
+
+/** Add the color to the catalog and give it to the slot. */
+const confirmYarn = () => {
+  const color = editorColor()
+  addYarn(color)
+  editingYarn = false
+  yarnEditor.hidden = true
+  pickThreadColor(color)
+}
+
+/** Track a pointer dragged over `el`, reporting its position as fractions of the element. */
+const dragArea = (el: HTMLElement, onMove: (x: number, y: number) => void) => {
+  const report = (e: PointerEvent) => {
+    const r = el.getBoundingClientRect()
+    onMove(clamp((e.clientX - r.left) / r.width, 0, 1), clamp((e.clientY - r.top) / r.height, 0, 1))
+  }
+  el.addEventListener('pointerdown', (e) => {
+    e.preventDefault()
+    el.setPointerCapture(e.pointerId)
+    report(e)
+    el.addEventListener('pointermove', report)
+    el.addEventListener('pointerup', () => el.removeEventListener('pointermove', report), { once: true })
+  })
 }
 
 const LONG_PRESS_MS = 500
@@ -464,12 +563,15 @@ const init = () => {
   })
   document.addEventListener('click', () => {
     toggleMachineMenu(false)
-    closeThreadPicker()
+    if (!pointerFromPicker) closeThreadPicker()
+    pointerFromPicker = false
   })
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return
     toggleMachineMenu(false)
-    closeThreadPicker()
+    // first Escape leaves the yarn editor, the next one closes the picker
+    if (editingYarn) closeYarnEditor()
+    else closeThreadPicker()
   })
   updateSerialBtn()
 
@@ -500,23 +602,47 @@ const init = () => {
   shareBtn.addEventListener('click', onShareClick)
   paletteBtns.forEach(setupPaletteButton)
 
-  threadSwatches.innerHTML = THREAD_COLORS.map(
-    (c, i) => `<button class="swatch" data-thread="${i}" style="background-color:${c}"></button>`
-  ).join('')
-  const swatchThread = (e: Event) => {
-    const swatch = (e.target as HTMLElement).closest<HTMLElement>('.swatch')
-    return swatch ? Number(swatch.dataset.thread) : null
-  }
+  const swatchThread = (e: Event) =>
+    (e.target as HTMLElement).closest<HTMLElement>('.swatch')?.dataset.thread ?? null
+  // clicks inside the picker (including drags that end outside it) don't close it
+  threadPicker.addEventListener('click', (e) => e.stopPropagation())
+  threadPicker.addEventListener('pointerdown', () => (pointerFromPicker = true))
   threadSwatches.addEventListener('click', (e) => {
-    e.stopPropagation()
+    if ((e.target as HTMLElement).closest('.add')) {
+      if (editingYarn) closeYarnEditor()
+      else openYarnEditor()
+      return
+    }
     const thread = swatchThread(e)
     if (thread !== null) pickThreadColor(thread)
   })
+  // while the editor is open the canvas shows its color, not the hovered swatch
   threadSwatches.addEventListener('mouseover', (e) => {
     const thread = swatchThread(e)
-    if (thread !== null) setPreview(pickThread(threads, paletteIndex, thread))
+    if (thread !== null && !editingYarn) setPreview(pickThread(threads, paletteIndex, thread))
   })
-  threadSwatches.addEventListener('mouseleave', () => setPreview(null))
+  threadSwatches.addEventListener('mouseleave', () => {
+    if (!editingYarn) setPreview(null)
+  })
+  dragArea(svArea, (x, y) => {
+    editorHsv = { ...editorHsv, s: x, v: 1 - y }
+    updateYarnEditor()
+  })
+  dragArea(hueBar, (x) => {
+    editorHsv = { ...editorHsv, h: Math.min(x * 360, 359.9) }
+    updateYarnEditor()
+  })
+  hexInput.addEventListener('input', () => {
+    const c = normalizeColor(hexInput.value)
+    if (!c) return
+    editorHsv = hexToHsv(c)
+    updateYarnEditor(true)
+  })
+  hexInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') confirmYarn()
+  })
+  yarnOkBtn.addEventListener('click', confirmYarn)
+  yarnCancelBtn.addEventListener('click', closeYarnEditor)
 
   canvasSizeBtn0.addEventListener('click', onDecreaseCanvasSize)
   canvasSizeBtn1.addEventListener('click', onIncreaseCanvasSize)
@@ -524,6 +650,7 @@ const init = () => {
   window.addEventListener(
     'keydown',
     (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement) return
       const digit = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code)
       if (digit !== -1) changePaletteIndex(digit)
     },

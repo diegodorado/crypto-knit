@@ -1,22 +1,27 @@
 // Run: yarn test
 import assert from 'node:assert/strict'
-import { decodeState, encodeState, indexImage, pickThread, resample, threadRgb, toRgba } from '../src/pattern.ts'
+import { DEFAULT_CATALOG as C, decodeState, encodeState, indexImage, pickThread, resample, sortByDeltaE, toRgba } from '../src/pattern.ts'
 
 const SIZES = [32, 48, 64, 96, 128]
 
 async function testRoundTrip() {
   for (const size of SIZES) {
     const cells = Uint8Array.from({ length: size * size }, (_, i) => (i * 7 + (i >> 5)) % 4)
-    const threads = [5, 0, 7, 2]
+    const threads = ['#38ee88', '#111111', '#123abc', '#ff55ff']
     const hash = await encodeState({ size, cells, threads })
-    assert.match(hash, /^5072\.\d+\.[A-Za-z0-9_-]+$/)
+    assert.match(hash, /^38ee88-111111-123abc-ff55ff\.\d+\.[A-Za-z0-9_-]+$/)
     const back = await decodeState(`#${hash}`, SIZES)
     assert.equal(back.size, size)
     assert.deepEqual(back.threads, threads)
     assert.deepEqual(back.cells, cells)
   }
   await assert.rejects(decodeState('#0123.33.AAAA', SIZES), /unsupported size/)
-  await assert.rejects(decodeState('#0113.32.AAAA', SIZES), /thread/)
+  await assert.rejects(decodeState('#0113.32.AAAA', SIZES), /yarn/)
+  await assert.rejects(decodeState('#111111-111111-222222-333333.32.AAAA', SIZES), /yarn/)
+  // links with digit threads point into the default catalog
+  const digits = await decodeState('#0123.32.Y2AYeNAwgHYDAA', SIZES)
+  assert.deepEqual(digits.threads, C.slice(0, 4))
+  assert.equal(digits.cells[16 * 32 + 16], 2)
 }
 
 async function testLegacyPng() {
@@ -25,7 +30,7 @@ async function testLegacyPng() {
     '#0123.iVBORw0KGgoAAAANSUhEUgAAACAAAAAgAQMAAABJtOi3AAAABlBMVEURERFV//8MmRidAAAADUlEQVR4nGNoYBjUAABQIACBBZ3sqwAAAABJRU5ErkJggg=='
   const { size, cells, threads } = await decodeState(hash, SIZES)
   assert.equal(size, 32)
-  assert.deepEqual(threads, [0, 1, 2, 3])
+  assert.deepEqual(threads, C.slice(0, 4))
   assert.equal(cells.filter((c) => c === 1).length, 1)
   assert.equal(cells.filter((c) => c === 0).length, 32 * 32 - 1)
   // even older one with transparent background: transparent becomes no color
@@ -49,30 +54,43 @@ function testIndexImage() {
   const size = 32
   // background white, a red block, a cyan block, a few transparent pixels
   const cells = Uint8Array.from({ length: size * size }, (_, i) => (i % size < 8 ? 1 : i % size < 12 ? 2 : 0))
-  const rgba = toRgba(cells, [3, 4, 1, 0])
+  const colors = [C[3], C[4], C[1], C[0]]
+  const rgba = toRgba(cells, colors)
   for (const px of [100, 101, 102]) rgba[px * 4 + 3] = 0
   const out = indexImage(rgba, size)
-  assert.equal(out.threads[0] === 3, false, 'transparent takes slot 0, white moves to a later slot')
+  assert.notEqual(out.threads[0], C[3], 'transparent takes slot 0, white moves to a later slot')
   assert.equal(new Set(out.threads).size, 4)
-  const slotOf = (thread: number) => out.threads.indexOf(thread)
-  assert.ok(slotOf(3) > 0 && slotOf(4) > 0 && slotOf(1) > 0, `threads ${out.threads}`)
+  const slotOf = (thread: string) => out.threads.indexOf(thread)
+  assert.ok(slotOf(C[3]) > 0 && slotOf(C[4]) > 0 && slotOf(C[1]) > 0, `threads ${out.threads}`)
   for (let i = 0; i < size * size; i++) {
-    const expected = [100, 101, 102].includes(i) ? 0 : slotOf([3, 4, 1][cells[i]])
+    const expected = [100, 101, 102].includes(i) ? 0 : slotOf(colors[cells[i]])
     assert.equal(out.cells[i], expected, `cell ${i}`)
   }
   // no transparency: the most used color is slot 0
-  const opaque = indexImage(toRgba(cells, [3, 4, 1, 0]), size)
-  assert.equal(opaque.threads[0], 3)
-  assert.deepEqual(threadRgb(opaque.threads[opaque.cells[20]]), threadRgb(3))
+  const opaque = indexImage(toRgba(cells, colors), size)
+  assert.equal(opaque.threads[0], C[3])
+  assert.equal(opaque.threads[opaque.cells[20]], C[3])
+  // yarns come from the given catalog
+  const mine = ['#fefefe', '#ee1111', '#33dddd', '#222222', '#808080']
+  const own = indexImage(toRgba(cells, colors), size, mine)
+  assert.deepEqual(own.threads.slice(0, 3), ['#fefefe', '#ee1111', '#33dddd'])
 }
 
 function testPickThread() {
-  assert.deepEqual(pickThread([0, 1, 2, 3], 1, 6), [0, 6, 2, 3], 'free color')
-  assert.deepEqual(pickThread([0, 1, 2, 3], 1, 3), [0, 3, 2, 1], 'color in use: swap')
-  assert.deepEqual(pickThread([0, 1, 2, 3], 2, 2), [0, 1, 2, 3], 'own color')
+  const t = ['#000000', '#111111', '#222222', '#333333']
+  assert.deepEqual(pickThread(t, 1, '#666666'), ['#000000', '#666666', '#222222', '#333333'], 'free color')
+  assert.deepEqual(pickThread(t, 1, '#333333'), ['#000000', '#333333', '#222222', '#111111'], 'color in use: swap')
+  assert.deepEqual(pickThread(t, 2, '#222222'), t, 'own color')
 }
 
-for (const t of [testRoundTrip, testLegacyPng, testResample, testIndexImage, testPickThread]) {
+function testSortByDeltaE() {
+  const sorted = sortByDeltaE(['#0000ff', '#ff0000', '#ee2200', '#ffffff', '#cc0000'], '#ff0000')
+  assert.equal(sorted[0], '#ff0000')
+  assert.deepEqual(sorted.slice(1, 3).sort(), ['#cc0000', '#ee2200'])
+  assert.equal(sorted.at(-1) === '#ff0000', false)
+}
+
+for (const t of [testRoundTrip, testLegacyPng, testResample, testIndexImage, testPickThread, testSortByDeltaE]) {
   await t()
   console.log(`ok ${t.name}`)
 }

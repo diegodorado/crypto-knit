@@ -1,4 +1,4 @@
-// The pattern model: a square grid of palette slots (0..3) plus the thread color of each
+// The pattern model: a square grid of palette slots (0..3) plus the yarn color of each
 // slot. The canvas is only a view of it.
 import UPNGModule from '@pdf-lib/upng'
 import DeltaE from 'delta-e'
@@ -11,7 +11,8 @@ export const SLOTS = 4
 /** Slot 0 is "no color": the background, and what a new cell holds. */
 export const NO_COLOR = 0
 
-export const THREAD_COLORS = [
+/** Starting yarn catalog, so the app works before the user adds their own yarns. */
+export const DEFAULT_CATALOG = [
   '#111111',
   '#55ffff',
   '#ff55ff',
@@ -22,21 +23,27 @@ export const THREAD_COLORS = [
   '#bc898b',
 ]
 
-export const DEFAULT_THREADS = [0, 1, 2, 3]
+export const DEFAULT_THREADS = DEFAULT_CATALOG.slice(0, 4)
 
 export interface PatternState {
   size: number
   /** Palette slot per cell, row-major, top row first. */
   cells: Uint8Array
-  /** Index into THREAD_COLORS per slot. */
-  threads: number[]
+  /** Yarn color per slot, `#rrggbb`, all different. */
+  threads: string[]
+}
+
+/** `#rrggbb`, lowercase; null if not a color. */
+export const normalizeColor = (c: string) => {
+  const m = /^#?([0-9a-f]{6})$/i.exec(c.trim())
+  return m ? `#${m[1].toLowerCase()}` : null
 }
 
 /**
- * Give `slot` the thread `thread`. If another slot already uses it, the two slots swap
- * threads, so every slot keeps a distinct color.
+ * Give `slot` the yarn `thread`. If another slot already uses it, the two slots swap
+ * yarns, so every slot keeps a distinct color.
  */
-export function pickThread(threads: number[], slot: number, thread: number): number[] {
+export function pickThread(threads: string[], slot: number, thread: string): string[] {
   const out = [...threads]
   const other = out.indexOf(thread)
   if (other !== -1) out[other] = out[slot]
@@ -44,10 +51,24 @@ export function pickThread(threads: number[], slot: number, thread: number): num
   return out
 }
 
-export const threadRgb = (thread: number) => {
-  const { r, g, b } = rgb(THREAD_COLORS[thread])
+export const threadRgb = (thread: string) => {
+  const { r, g, b } = rgb(thread)
   return [r, g, b] as const
 }
+
+const toLab = (r: number, g: number, b: number) => {
+  const { l, a, b: bb } = lab(rgb(r, g, b))
+  return { L: l, A: a, B: bb }
+}
+
+export const deltaE = (a: string, b: string) => DeltaE.getDeltaE00(toLab(...threadRgb(a)), toLab(...threadRgb(b)))
+
+/** The colors ordered by perceptual distance (CIEDE2000) to `reference`, closest first. */
+export const sortByDeltaE = (colors: string[], reference: string) =>
+  colors
+    .map((c) => [c, deltaE(c, reference)] as const)
+    .sort((a, b) => a[1] - b[1])
+    .map(([c]) => c)
 
 /** Nearest-neighbor resample to a new size. */
 export function resample(cells: Uint8Array, from: number, to: number): Uint8Array {
@@ -64,7 +85,7 @@ export function resample(cells: Uint8Array, from: number, to: number): Uint8Arra
 }
 
 /** Paint the cells into RGBA pixels with the given threads. */
-export function toRgba(cells: Uint8Array, threads: number[], out = new Uint8ClampedArray(cells.length * 4)) {
+export function toRgba(cells: Uint8Array, threads: string[], out = new Uint8ClampedArray(cells.length * 4)) {
   const colors = threads.map(threadRgb)
   for (let i = 0; i < cells.length; i++) {
     const [r, g, b] = colors[cells[i]]
@@ -76,7 +97,7 @@ export function toRgba(cells: Uint8Array, threads: number[], out = new Uint8Clam
   return out
 }
 
-// --- url hash: `<threads>.<size>.<base64url(deflate-raw(2-bit cells))>`
+// --- url hash: `<rrggbb>-<rrggbb>-<rrggbb>-<rrggbb>.<size>.<base64url(deflate-raw(2-bit cells))>`
 
 const pack = (cells: Uint8Array) => {
   const out = new Uint8Array(Math.ceil(cells.length / 4))
@@ -98,17 +119,18 @@ const fromBase64 = (s: string) =>
 
 export async function encodeState({ size, cells, threads }: PatternState): Promise<string> {
   const data = await transform(pack(cells), new CompressionStream('deflate-raw'))
-  return `${threads.join('')}.${size}.${toBase64Url(data)}`
+  return `${threads.map((t) => t.slice(1)).join('-')}.${size}.${toBase64Url(data)}`
 }
 
 const parseThreads = (s: string) => {
-  const threads = [...s].map(Number)
-  if (threads.length !== SLOTS || threads.some((t) => !(t < THREAD_COLORS.length)) || new Set(threads).size !== SLOTS)
-    throw new Error('bad thread colors')
-  return threads
+  // older links: one digit per slot, an index into the default catalog
+  const threads = /^\d{4}$/.test(s) ? [...s].map((d) => DEFAULT_CATALOG[Number(d)]) : s.split('-').map((c) => normalizeColor(c))
+  if (threads.length !== SLOTS || threads.some((t) => !t) || new Set(threads).size !== SLOTS)
+    throw new Error('bad yarn colors')
+  return threads as string[]
 }
 
-/** Accepts the current format and the older `<threads>.<base64 png>` one. */
+/** Accepts the current format and the older `<digits>.<size>.<data>` and `<digits>.<base64 png>` ones. */
 export async function decodeState(hash: string, sizes: number[]): Promise<PatternState> {
   const parts = hash.replace(/^#/, '').split('.')
   const threads = parseThreads(parts[0])
@@ -123,7 +145,7 @@ export async function decodeState(hash: string, sizes: number[]): Promise<Patter
   throw new Error('unknown format')
 }
 
-function decodeLegacyPng(png: Uint8Array, threads: number[], sizes: number[]): PatternState {
+function decodeLegacyPng(png: Uint8Array, threads: string[], sizes: number[]): PatternState {
   const img = UPNG.decode(png.buffer.slice(png.byteOffset, png.byteOffset + png.byteLength) as ArrayBuffer)
   const size = img.width
   if (img.height !== size || !sizes.includes(size)) throw new Error(`unsupported size ${img.width}x${img.height}`)
@@ -141,17 +163,16 @@ function decodeLegacyPng(png: Uint8Array, threads: number[], sizes: number[]): P
 
 // --- image import
 
-const toLab = (r: number, g: number, b: number) => {
-  const { l, a, b: bb } = lab(rgb(r, g, b))
-  return { L: l, A: a, B: bb }
-}
-
 /**
- * Reduce an image (RGBA, size x size) to slots and pick a thread for each.
+ * Reduce an image (RGBA, size x size) to slots and pick a yarn from the catalog for each.
  * Transparent pixels become slot 0. Otherwise slot 0 is the most used color (the background),
- * then by use. Each slot gets the nearest thread color not already taken.
+ * then by use. Each slot gets the nearest catalog yarn not already taken.
  */
-export function indexImage(rgba: Uint8ClampedArray | Uint8Array, size: number): PatternState {
+export function indexImage(
+  rgba: Uint8ClampedArray | Uint8Array,
+  size: number,
+  catalog: string[] = DEFAULT_CATALOG
+): PatternState {
   const n = size * size
   const cells = new Uint8Array(n)
   const opaque: number[] = []
@@ -176,24 +197,26 @@ export function indexImage(rgba: Uint8ClampedArray | Uint8Array, size: number): 
   opaque.forEach((px, k) => (cells[px] = slotOf.get(q.inds[k])!))
 
   // nearest free thread per slot, in slot order
-  const threads = new Array<number>(SLOTS).fill(-1)
-  const taken = new Set<number>()
+  const threads = new Array<string | null>(SLOTS).fill(null)
+  const taken = new Set<string>()
   order.forEach((ind, k) => {
     const c = q.plte[ind].est.rgba as number
     const target = toLab(c & 255, (c >>> 8) & 255, (c >>> 16) & 255)
-    let best = -1
+    let best: string | null = null
     let bestDistance = Infinity
-    THREAD_COLORS.forEach((_, t) => {
-      if (taken.has(t)) return
+    for (const t of catalog) {
+      if (taken.has(t)) continue
       const d = DeltaE.getDeltaE00(target, toLab(...threadRgb(t)))
       if (d < bestDistance) [best, bestDistance] = [t, d]
-    })
+    }
+    // a catalog smaller than the colors found: keep the image color itself
+    best ??= `#${[c & 255, (c >>> 8) & 255, (c >>> 16) & 255].map((v) => v.toString(16).padStart(2, '0')).join('')}`
     threads[first + k] = best
     taken.add(best)
   })
-  // unused slots (and the transparent one) get the remaining threads, default ones first
-  const free = [...DEFAULT_THREADS, ...THREAD_COLORS.keys()].filter((t, i, a) => a.indexOf(t) === i && !taken.has(t))
-  for (let s = 0; s < SLOTS; s++) if (threads[s] === -1) threads[s] = free.shift()!
+  // unused slots (and the transparent one) get the remaining yarns
+  const free = [...catalog, ...DEFAULT_CATALOG].filter((t, i, a) => a.indexOf(t) === i && !taken.has(t))
+  for (let s = 0; s < SLOTS; s++) if (threads[s] === null) threads[s] = free.shift()!
 
-  return { size, cells, threads }
+  return { size, cells, threads: threads as string[] }
 }
