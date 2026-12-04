@@ -105,7 +105,7 @@ let cellHeight: number
 let canvasSizeIndex = 0
 let paletteIndex = 0
 // image data
-let imageData = null
+let imageData: ImageData | null = null
 
 const threadIndexes = [0, 1, 2, 3]
 const getPngPalette = () =>
@@ -136,11 +136,27 @@ const handleCanvasMouseDown = () => {
 
     // change the thread if not out of bounds and not used already
     if (i < THREAD_COLORS.length && !threadIndexes.includes(i)) {
+      recolor(THREAD_COLORS[threadIndexes[paletteIndex]], THREAD_COLORS[i])
       threadIndexes[paletteIndex] = i
       updateSelectedColor()
     }
   } else {
     paintCell()
+  }
+}
+
+// repaint the pixels of one thread color in the pattern saved while editing the palette
+const recolor = (from: string, to: string) => {
+  if (!imageData) return
+  const f = rgb(from)
+  const t = rgb(to)
+  const d = imageData.data
+  for (let p = 0; p < d.length; p += 4) {
+    if (d[p + 3] === 255 && d[p] === f.r && d[p + 1] === f.g && d[p + 2] === f.b) {
+      d[p] = t.r
+      d[p + 1] = t.g
+      d[p + 2] = t.b
+    }
   }
 }
 
