@@ -51,6 +51,14 @@ function testPortraitPalette() {
   const Ls = colors.slice(1).map((c) => c!.L).sort()
   assert.ok(Ls[0] < 0.25, `the eyes keep a dark color of their own: ${Ls}`)
   assert.ok(Ls[2] > 0.7, `skin: ${Ls}`)
+  // 3 colors: background and two; 2 colors: background and the dark one
+  const three = portraitPalette(rgba, weight, rgbToOklab(255, 255, 255), 3)
+  assert.equal(three.length, 4)
+  assert.equal(three[3], null)
+  assert.ok(three[1] && three[2])
+  const two = portraitPalette(rgba, weight, rgbToOklab(255, 255, 255), 2)
+  assert.deepEqual(two.slice(2), [null, null])
+  assert.ok(two[1]!.L < 0.5, `the yarn is the dark cluster: ${two[1]!.L}`)
 }
 
 function testEnhance() {

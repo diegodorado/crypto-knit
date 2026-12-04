@@ -3,8 +3,10 @@ export interface KnitPattern {
   width: number
   /** Rows, top row first. */
   height: number
-  /** Palette index per cell, row-major. */
+  /** Palette index per cell, row-major, each below `colors`. */
   indexes: Uint8Array
+  /** How many colors it is knitted with (2..4), whether or not every one is used. */
+  colors: number
 }
 
 export type StatusLevel = 'debug' | 'info' | 'warn' | 'error'

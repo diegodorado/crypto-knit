@@ -1,12 +1,17 @@
-// The pattern model: a square grid of palette slots (0..3) plus the yarn color of each
-// slot. The canvas is only a view of it.
+// The pattern model: a grid of palette slots (0..colors-1) plus the yarn color of each slot.
+// The canvas is only a view of it.
 import UPNGModule from '@pdf-lib/upng'
 import { type Oklab, hexToOklab, hexToOklch, hexToRgb, oklabDistance, rgbToOklab } from './color.ts'
 
 // node loads the commonjs build, whose default export ends up under .default
 const UPNG: typeof UPNGModule = (UPNGModule as any).default ?? UPNGModule
 
+/** Most colors a pattern can have; `threads` always holds this many (the unused ones are spares). */
 export const SLOTS = 4
+/** Fewest colors: background and one contrast yarn. */
+export const MIN_COLORS = 2
+
+export const validColors = (n: number) => Number.isInteger(n) && n >= MIN_COLORS && n <= SLOTS
 /** Slot 0 is "no color": the background, and what a new cell holds. */
 export const NO_COLOR = 0
 
@@ -49,10 +54,12 @@ export interface PatternState {
   height: number
   /** Stitch height / width, see DEFAULT_ASPECT. */
   aspect: number
-  /** Palette slot per cell, row-major, top row first. */
+  /** Palette slot per cell, row-major, top row first; all below `colors`. */
   cells: Uint8Array
-  /** Yarn color per slot, `#rrggbb`, all different. */
+  /** Yarn color per slot, `#rrggbb`, all different; SLOTS of them, those past `colors` unused. */
   threads: string[]
+  /** How many colors the pattern is knitted with (MIN_COLORS..SLOTS). */
+  colors: number
 }
 
 /** `#rrggbb`, lowercase; null if not a color. */
@@ -219,6 +226,24 @@ export function moveSlot({ cells, threads }: { cells: Uint8Array; threads: strin
   return { cells: cells.map((c) => newSlotOf[c]), threads: order.map((old) => threads[old]), newSlotOf }
 }
 
+/**
+ * Down to `colors` colors: each stitch of a dropped slot (colors and above) takes the kept slot
+ * whose yarn is nearest to its own. Cells already below `colors` stay.
+ */
+export function reduceColors(cells: Uint8Array, threads: string[], colors: number): Uint8Array {
+  const kept = threads.slice(0, colors).map(hexToOklab)
+  const nearest = threads.map((t, slot) => {
+    if (slot < colors) return slot
+    const lab = hexToOklab(t)
+    let best = 0
+    kept.forEach((k, i) => {
+      if (oklabDistance(lab, k) < oklabDistance(lab, kept[best])) best = i
+    })
+    return best
+  })
+  return cells.map((c) => nearest[c] ?? NO_COLOR)
+}
+
 /** Paint the cells into RGBA pixels with the given threads. */
 export function toRgba(cells: Uint8Array, threads: string[], out = new Uint8ClampedArray(cells.length * 4)) {
   const colors = threads.map(threadRgb)
@@ -232,7 +257,8 @@ export function toRgba(cells: Uint8Array, threads: string[], out = new Uint8Clam
   return out
 }
 
-// --- url hash: `<rrggbb>-<rrggbb>-<rrggbb>-<rrggbb>.<width>x<height>@<aspect>.<base64url(deflate-raw(2-bit cells))>`
+// --- url hash: `<rrggbb>-<rrggbb>[-<rrggbb>[-<rrggbb>]].<width>x<height>@<aspect>.<base64url(deflate-raw(2-bit cells))>`
+// One color per knitted color: the number of colors is how many are listed.
 
 const pack = (cells: Uint8Array) => {
   const out = new Uint8Array(Math.ceil(cells.length / 4))
@@ -252,20 +278,26 @@ const toBase64Url = (bytes: Uint8Array) =>
 const fromBase64 = (s: string) =>
   Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))
 
-export async function encodeState({ width, height, aspect, cells, threads }: PatternState): Promise<string> {
+export async function encodeState({ width, height, aspect, cells, threads, colors }: PatternState): Promise<string> {
   const data = await transform(pack(cells), new CompressionStream('deflate-raw'))
   // aspect as a plain short number: 1.5, 1.25 (no dots inside parts but this one, which the regex expects)
   const a = `${Math.round(aspect * 100) / 100}`.replace('.', ',')
-  return `${threads.map((t) => t.slice(1)).join('-')}.${width}x${height}@${a}.${toBase64Url(data)}`
+  return `${threads.slice(0, colors).map((t) => t.slice(1)).join('-')}.${width}x${height}@${a}.${toBase64Url(data)}`
 }
 
 const parseThreads = (s: string) => {
   // older links: one digit per slot, an index into the default catalog
   const threads = /^\d{4}$/.test(s) ? [...s].map((d) => DEFAULT_CATALOG[Number(d)]) : s.split('-').map((c) => normalizeColor(c))
-  if (threads.length !== SLOTS || threads.some((t) => !t) || new Set(threads).size !== SLOTS)
+  if (!validColors(threads.length) || threads.some((t) => !t) || new Set(threads).size !== threads.length)
     throw new Error('bad yarn colors')
   return threads as string[]
 }
+
+/** The listed threads, then spare yarns from the default catalog up to SLOTS. */
+const withSpares = (threads: string[]) => [
+  ...threads,
+  ...DEFAULT_CATALOG.filter((t) => !threads.includes(t)).slice(0, SLOTS - threads.length),
+]
 
 /**
  * Accepts the current format, the older ones without aspect (`<colors>.<w>x<h>.<data>`), square
@@ -274,7 +306,9 @@ const parseThreads = (s: string) => {
  */
 export async function decodeState(hash: string): Promise<PatternState> {
   const parts = hash.replace(/^#/, '').split('.')
-  const threads = parseThreads(parts[0])
+  const listed = parseThreads(parts[0])
+  const colors = listed.length
+  const threads = withSpares(listed)
   if (parts.length === 3) {
     const m = /^(\d+)(?:x(\d+))?(?:@(\d+(?:,\d+)?))?$/.exec(parts[1])
     const width = Number(m?.[1])
@@ -285,7 +319,9 @@ export async function decodeState(hash: string): Promise<PatternState> {
     const n = width * height
     const bytes = await transform(fromBase64(parts[2]), new DecompressionStream('deflate-raw'))
     if (bytes.length * 4 < n) throw new Error('truncated pattern')
-    return { width, height, aspect, cells: unpack(bytes, n), threads }
+    // a cell past the listed colors (a hand-edited link) becomes no color
+    const cells = unpack(bytes, n).map((c) => (c < colors ? c : NO_COLOR))
+    return { width, height, aspect, cells, threads, colors }
   }
   if (parts.length === 2) return decodeLegacyPng(fromBase64(parts[1]), threads)
   throw new Error('unknown format')
@@ -304,16 +340,11 @@ function decodeLegacyPng(png: Uint8Array, threads: string[]): PatternState {
     const slot = colors.findIndex(([r, g, b]) => rgba[p] === r && rgba[p + 1] === g && rgba[p + 2] === b)
     return slot === -1 ? NO_COLOR : slot
   })
-  return { width, height, aspect: DEFAULT_ASPECT, cells, threads }
+  return { width, height, aspect: DEFAULT_ASPECT, cells, threads, colors: SLOTS }
 }
 
 // --- image import
 
-/**
- * Reduce an image (RGBA, width x height) to slots and pick a yarn from the catalog for each.
- * Transparent pixels become slot 0. Otherwise slot 0 is the most used color (the background),
- * then by use. Each slot gets the nearest catalog yarn not already taken.
- */
 /**
  * The image color behind each slot, as found by indexImage; null for a slot no image pixel uses
  * (the transparent one, unused ones). Keeping it lets the image be redrawn at another size with the
@@ -400,11 +431,18 @@ export function threadsForColors(imageColors: ImageColors, catalog: string[] = D
   return threads as string[]
 }
 
+/**
+ * Reduce an image (RGBA, width x height) to `colors` slots and pick a yarn from the catalog for
+ * each. Transparent pixels become slot 0. Otherwise slot 0 is the most used color (the
+ * background), then by use. Each slot gets the nearest catalog yarn not already taken; the slots
+ * past `colors` get spare yarns.
+ */
 export function indexImage(
   rgba: Uint8ClampedArray | Uint8Array,
   width: number,
   height: number,
-  catalog: string[] = DEFAULT_CATALOG
+  catalog: string[] = DEFAULT_CATALOG,
+  colors = SLOTS
 ): PatternState & { imageColors: ImageColors } {
   const n = width * height
   const cells = new Uint8Array(n)
@@ -418,7 +456,7 @@ export function indexImage(
     buf.set(rgba.subarray(px * 4, px * 4 + 3), k * 4)
     buf[k * 4 + 3] = 255
   })
-  const colorCount = hasTransparent ? SLOTS - 1 : SLOTS
+  const colorCount = hasTransparent ? colors - 1 : colors
   const q = opaque.length ? UPNG.quantize(buf.buffer, colorCount) : { inds: new Uint8Array(0), plte: [] }
 
   // order the quantized colors by use, most used first
@@ -436,5 +474,5 @@ export function indexImage(
 
   const threads = threadsForColors(imageColors, catalog)
 
-  return { width, height, aspect: DEFAULT_ASPECT, cells, threads, imageColors }
+  return { width, height, aspect: DEFAULT_ASPECT, cells, threads, colors, imageColors }
 }

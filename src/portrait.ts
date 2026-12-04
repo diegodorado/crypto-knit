@@ -94,22 +94,27 @@ export function enhance(
 }
 
 /**
- * Four colors for a portrait: slot 0 is the background, the other three come from a weighted
- * k-means of the person's pixels in OKLab (face pixels count more). The clusters start at the
- * darkest, middle and lightest tones, so the dark features (eyes, brows, mouth) keep a color of
- * their own instead of being averaged into the skin.
+ * Colors for a portrait, SLOTS long (null past `colors`): slot 0 is the background, the others
+ * come from a weighted k-means of the person's pixels in OKLab (face pixels count more). The
+ * clusters start at the darkest tones, then the farthest ones, so the dark features (eyes, brows,
+ * mouth) keep a color of their own instead of being averaged into the skin.
+ *
+ * With 2 colors there is one yarn besides the background: the darker of two clusters, so the
+ * light skin goes to the background and hair, eyes and shadows are knitted (see `personIsYarn`).
  */
 export function portraitPalette(
   rgba: Uint8ClampedArray | Uint8Array,
   weight: Float32Array,
   background: Oklab,
+  colors = SLOTS,
   iterations = 12
 ): ImageColors {
+  const pad = (list: (Oklab | null)[]) => [...list, ...new Array(SLOTS - list.length).fill(null)]
   const pts: { c: Oklab; w: number }[] = []
   for (let i = 0; i < weight.length; i++)
     if (weight[i] > 0.5) pts.push({ c: rgbToOklab(rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2]), w: weight[i] })
-  const k = SLOTS - 1
-  if (pts.length < k) return [background, ...pts.map((p) => p.c), ...new Array(k - pts.length).fill(null)]
+  const k = Math.max(2, colors - 1)
+  if (pts.length < k) return pad([background, ...pts.map((p) => p.c)].slice(0, colors))
 
   const byL = [...pts].sort((p, q) => p.c.L - q.c.L)
   const meanOf = (list: typeof pts) => {
@@ -143,8 +148,15 @@ export function portraitPalette(
     }
     centers = centers.map((c, j) => (groups[j].length ? meanOf(groups[j]) : c))
   }
-  return [background, ...centers]
+  if (colors === 2) return pad([background, centers.reduce((d, c) => (c.L < d.L ? c : d))])
+  return pad([background, ...centers])
 }
+
+/**
+ * Whether every stitch of the person must be a yarn (never the background). True with 3 or more
+ * colors, so skin highlights don't become holes; with 2 the background is part of the picture.
+ */
+export const personIsYarn = (colors: number) => colors > 2
 
 /**
  * Knitting cleanup: a stitch with no neighbor of its own color (8 around it) is noise on the

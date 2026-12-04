@@ -1,6 +1,6 @@
 import { BROTHER_SERIAL, WebSerialLink } from '../serial.ts'
 import { FloppyEmulator } from './brother/fdd.ts'
-import { buildTracks, expandColors, type Pattern } from './brother/pattern.ts'
+import { buildTracks, fromSlots } from './brother/pattern.ts'
 import { MODELS, type Model } from './brother/track.ts'
 import type { KnitPattern, Machine, StatusFn } from './types.ts'
 
@@ -65,25 +65,11 @@ export class Brother implements Machine {
 
   async send(p: KnitPattern) {
     if (!this.fdd) throw new Error('Not connected')
-    const tracks = buildTracks(this.model, toBrotherPattern(p))
+    const tracks = buildTracks(this.model, fromSlots(p.width, p.height, p.indexes, p.colors))
     this.fdd.load(tracks)
     const hint = LOAD_HINT[this.model]
     const n = tracks.length
-    this.status(`Ready: ${n} track${n > 1 ? 's' : ''}. On the machine: ${hint}`)
+    const how = p.colors === 2 ? '2 colors, single bed' : `${p.colors} colors, double bed, ${p.colors} passes per row`
+    this.status(`Ready (${how}): ${n} track${n > 1 ? 's' : ''}. On the machine: ${hint}`)
   }
-}
-
-/**
- * Two colors used → single-bed pattern (the lowest palette index is the background).
- * More colors → double-bed jacquard: each row becomes one pass per color, and the machine's
- * memo display shows which color (1..n, in palette order) to feed.
- */
-function toBrotherPattern({ width, height, indexes }: KnitPattern): Pattern {
-  const used = [...new Set(indexes)].sort((a, b) => a - b)
-  if (used.length <= 2) {
-    const background = used[0]
-    return { width, height, stitches: indexes.map((i) => (i === background ? 0 : 1)) }
-  }
-  const remap = new Map(used.map((c, i) => [c, i]))
-  return expandColors(width, height, indexes.map((i) => remap.get(i)!), used.length)
 }

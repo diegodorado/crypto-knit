@@ -40,6 +40,18 @@ export function expandColors(
   return { width, height: height * ncolors, stitches, memo, doubleLength: true }
 }
 
+/**
+ * A pattern of `colors` palette slots (0..colors-1) for the machine. Two colors: single-bed
+ * fair isle, slot 0 the background (main yarn), slot 1 the contrast yarn. Three or four:
+ * double-bed jacquard, every row knitted once per color (see expandColors), even a color the row
+ * doesn't use, so the passes per row stay the same for the whole piece.
+ */
+export function fromSlots(width: number, height: number, slots: ArrayLike<number>, colors: number): Pattern {
+  if (colors < 2 || colors > 4) throw new Error(`Brother machines knit 2 to 4 colors, not ${colors}`)
+  if (colors === 2) return { width, height, stitches: Uint8Array.from(slots, (s) => (s ? 1 : 0)) }
+  return expandColors(width, height, slots, colors)
+}
+
 /** Largest even row count that fits one track for this width. */
 export function maxRowsPerTrack(model: Model, width: number): number {
   const free = new Track(model).freeBytes()

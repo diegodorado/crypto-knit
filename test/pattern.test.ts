@@ -1,6 +1,6 @@
 // Run: yarn test
 import assert from 'node:assert/strict'
-import { DEFAULT_CATALOG as C, brushRect, cellsFromImage, cropCells, decodeState, encodeState, floodFill, indexImage, moveSlot, pickThread, resample, sortByHue, stamp, strokeLine, toRgba } from '../src/pattern.ts'
+import { DEFAULT_CATALOG as C, brushRect, cellsFromImage, reduceColors, cropCells, decodeState, encodeState, floodFill, indexImage, moveSlot, pickThread, resample, sortByHue, stamp, strokeLine, toRgba } from '../src/pattern.ts'
 
 const SIZES: [number, number][] = [[32, 32], [8, 8], [60, 24], [24, 60], [200, 400], [33, 17]]
 
@@ -9,7 +9,7 @@ async function testRoundTrip() {
     const cells = Uint8Array.from({ length: width * height }, (_, i) => (i * 7 + (i >> 5)) % 4)
     const threads = ['#38ee88', '#111111', '#123abc', '#ff55ff']
     const aspect = width % 2 ? 1.25 : 1.5
-    const hash = await encodeState({ width, height, aspect, cells, threads })
+    const hash = await encodeState({ width, height, aspect, cells, threads, colors: 4 })
     assert.match(hash, /^38ee88-111111-123abc-ff55ff\.\d+x\d+@[\d,]+\.[A-Za-z0-9_-]+$/)
     assert.ok(hash.includes(`.${width}x${height}@${String(aspect).replace('.', ',')}.`))
     const back = await decodeState(`#${hash}`)
@@ -18,12 +18,27 @@ async function testRoundTrip() {
     assert.equal(back.aspect, aspect)
     assert.deepEqual(back.threads, threads)
     assert.deepEqual(back.cells, cells)
+    assert.equal(back.colors, 4)
   }
+  // fewer colors: only those yarns in the link; spare yarns fill the hidden slots
+  for (const colors of [2, 3]) {
+    const cells = Uint8Array.from({ length: 64 }, (_, i) => i % colors)
+    const threads = ['#38ee88', '#111111', '#123abc', '#ff55ff']
+    const hash = await encodeState({ width: 8, height: 8, aspect: 1.5, cells, threads, colors })
+    assert.ok(hash.startsWith(`${threads.slice(0, colors).map((t) => t.slice(1)).join('-')}.8x8`), hash)
+    const back = await decodeState(hash)
+    assert.equal(back.colors, colors)
+    assert.deepEqual(back.threads.slice(0, colors), threads.slice(0, colors))
+    assert.equal(back.threads.length, 4)
+    assert.equal(new Set(back.threads).size, 4)
+    assert.deepEqual(back.cells, cells)
+  }
+  await assert.rejects(decodeState('#111111.8x8.AAAA'), /yarn/, 'one color is not a pattern')
   await assert.rejects(decodeState('#0123.7.AAAA'), /unsupported size/)
   await assert.rejects(decodeState('#0123.201x10.AAAA'), /unsupported size/)
   await assert.rejects(decodeState('#0123.32x32@9.AAAA'), /stitch ratio/)
   // whole-number ratio, and links from before the ratio get the default
-  const two = await encodeState({ width: 8, height: 8, aspect: 2, cells: new Uint8Array(64), threads: C.slice(0, 4) })
+  const two = await encodeState({ width: 8, height: 8, aspect: 2, cells: new Uint8Array(64), threads: C.slice(0, 4), colors: 4 })
   assert.ok(two.includes('.8x8@2.'))
   assert.equal((await decodeState(two)).aspect, 2)
   assert.equal((await decodeState(two.replace('@2', ''))).aspect, 1.5)
@@ -103,6 +118,26 @@ function testIndexImage() {
   const mine = ['#fefefe', '#ee1111', '#33dddd', '#222222', '#808080']
   const own = indexImage(toRgba(cells, colors), size, size, mine)
   assert.deepEqual(own.threads.slice(0, 3), ['#fefefe', '#ee1111', '#33dddd'])
+  // quantized to 2 colors: only slots 0 and 1, still 4 distinct yarns (the rest spares)
+  for (const n of [2, 3]) {
+    const few = indexImage(toRgba(cells, colors), size, size, C, n)
+    assert.equal(few.colors, n)
+    assert.ok(few.cells.every((c) => c < n), `${n} colors`)
+    assert.equal(new Set(few.cells).size, n)
+    assert.equal(new Set(few.threads).size, 4)
+    assert.ok(few.imageColors.slice(n).every((c) => c === null))
+  }
+  // with transparency, 2 colors: transparent and one image color
+  const twoT = indexImage(rgba, size, size, C, 2)
+  assert.deepEqual([...new Set(twoT.cells)].sort(), [0, 1])
+}
+
+function testReduceColors() {
+  const threads = ['#ffffff', '#000000', '#eeeeee', '#222222']
+  const cells = Uint8Array.from([0, 1, 2, 3])
+  assert.deepEqual([...reduceColors(cells, threads, 2)], [0, 1, 0, 1], 'nearest kept yarn')
+  assert.deepEqual([...reduceColors(cells, threads, 3)], [0, 1, 2, 1])
+  assert.deepEqual([...reduceColors(cells, threads, 4)], [0, 1, 2, 3])
 }
 
 function testPickThread() {
@@ -182,7 +217,7 @@ function testSortByHue() {
   assert.deepEqual(sortByHue(['#123456', '#123456']), ['#123456'])
 }
 
-for (const t of [testRoundTrip, testLegacyPng, testResample, testIndexImage, testPickThread, testDrawingTools, testCropCells, testMoveSlot, testSortByHue]) {
+for (const t of [testRoundTrip, testLegacyPng, testResample, testIndexImage, testReduceColors, testPickThread, testDrawingTools, testCropCells, testMoveSlot, testSortByHue]) {
   await t()
   console.log(`ok ${t.name}`)
 }

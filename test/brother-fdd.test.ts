@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { BufferedLink } from '../src/serial.ts'
 import { FloppyEmulator } from '../src/machines/brother/fdd.ts'
-import { buildTracks } from '../src/machines/brother/pattern.ts'
+import { buildTracks, fromSlots } from '../src/machines/brother/pattern.ts'
 import { SECTOR_SIZE, sectorsPerTrack, type Model } from '../src/machines/brother/track.ts'
 
 const enc = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0))
@@ -107,7 +107,26 @@ async function testWrongModel() {
   link.close()
 }
 
-for (const t of [testKH930, testKH940, testWrongModel]) {
+function testFromSlots() {
+  // 3 x 2 stitches
+  const slots = [0, 1, 1, 1, 0, 0]
+  const two = fromSlots(3, 2, slots, 2)
+  assert.equal(two.height, 2)
+  assert.deepEqual([...two.stitches], [0, 1, 1, 1, 0, 0])
+  assert.equal(two.memo, undefined)
+  assert.ok(!two.doubleLength)
+  // 3 colors, even though only 2 are used: 3 passes per row, highest color first
+  const three = fromSlots(3, 2, [0, 2, 2, 1, 0, 0], 3)
+  assert.equal(three.height, 6)
+  assert.deepEqual([...three.memo!], [3, 2, 1, 3, 2, 1])
+  // row [0,2,2] → color 3, 2, 1 passes; row [1,0,0] the same
+  assert.deepEqual([...three.stitches], [0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1])
+  assert.ok(three.doubleLength)
+  assert.equal(fromSlots(3, 2, slots, 4).height, 8)
+  assert.throws(() => fromSlots(3, 2, slots, 5), /2 to 4/)
+}
+
+for (const t of [testKH930, testKH940, testWrongModel, testFromSlots]) {
   await t()
   console.log(`ok ${t.name}`)
 }

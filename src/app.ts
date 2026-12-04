@@ -1,7 +1,7 @@
 import knitShader from './knit.frag?raw'
 import { type Hsv, hexToHsv, hsvToHex, rgbToOklab } from './color.ts'
 import { type GalleryImage, loadGallery } from './gallery.ts'
-import { type Point, despeckle, keepAround, portraitPalette } from './portrait.ts'
+import { type Box, type Point, despeckle, keepAround, personIsYarn, portraitPalette } from './portrait.ts'
 import './app.sass'
 import { Passap } from './machines/passap.ts'
 import { Brother, BROTHER_MODELS } from './machines/brother.ts'
@@ -18,7 +18,9 @@ import {
   MIN_ASPECT,
   MAX_WIDTH,
   MIN_SIZE,
+  MIN_COLORS,
   NO_CROP,
+  SLOTS,
   type Crop,
   type ImageColors,
   brushRect,
@@ -32,6 +34,7 @@ import {
   encodeState,
   moveSlot,
   indexImage,
+  reduceColors,
   resample,
   toRgba,
 } from './pattern.ts'
@@ -127,6 +130,8 @@ let height = 32
 let aspect = DEFAULT_ASPECT
 let cells = new Uint8Array(width * height)
 let threads = [...DEFAULT_THREADS]
+/** How many colors the pattern is knitted with: slots past it are hidden and unused. */
+let colors = SLOTS
 
 // the user's yarns: what the picker offers. Starts as DEFAULT_CATALOG, kept in localStorage.
 const loadCatalog = () => {
@@ -304,7 +309,7 @@ let importedImage: {
   crop: Crop
   pixelated: boolean
   /** A prepared portrait: knitting cleanup after each redraw, keeping the eyes and mouth. */
-  portrait?: { features: Point[]; mask: HTMLCanvasElement }
+  portrait?: { features: Point[]; mask: HTMLCanvasElement; face: Box }
 } | null = null
 
 /**
@@ -340,7 +345,7 @@ const importImage = (src: string, name: string, done?: () => void, pixelated = f
   // gallery images come from another origin: ask for CORS so the pixels can be read
   img.crossOrigin = 'anonymous'
   img.onload = () => {
-    const imported = indexImage(rasterize(img, width, height, NO_CROP, pixelated), width, height, catalog)
+    const imported = indexImage(rasterize(img, width, height, NO_CROP, pixelated), width, height, catalog, colors)
     cells = imported.cells
     threads = imported.threads
     importedImage = { image: img, colors: imported.imageColors, crop: { ...NO_CROP }, pixelated }
@@ -366,9 +371,24 @@ const portraitCells = (w: number, h: number) => {
   const held = importedImage!
   const portrait = held.portrait!
   const alpha = rasterize(portrait.mask, w, h, held.crop)
-  const person = Uint8Array.from({ length: w * h }, (_, i) => +(alpha[i * 4 + 3] >= 128))
+  const person = personIsYarn(colors)
+    ? Uint8Array.from({ length: w * h }, (_, i) => +(alpha[i * 4 + 3] >= 128))
+    : undefined
   const cells = cellsFromImage(rasterize(held.image, w, h, held.crop), held.colors, person)
   return despeckle(cells, w, h, keepAround(featuresIn(portrait.features, held.crop), w, h))
+}
+
+/** Palette for a prepared portrait at the pattern size, `colors` long; face pixels count double. */
+const portraitColors = (image: HTMLCanvasElement, mask: HTMLCanvasElement, face: Box) => {
+  const rgba = rasterize(image, width, height)
+  const alpha = rasterize(mask, width, height)
+  const weight = Float32Array.from({ length: width * height }, (_, i) => {
+    const x = (i % width) / width
+    const y = Math.floor(i / width) / height
+    const inFace = x >= face.x && x < face.x + face.w && y >= face.y && y < face.y + face.h
+    return (alpha[i * 4 + 3] / 255) * (inFace ? 2 : 1)
+  })
+  return portraitPalette(rgba, weight, rgbToOklab(255, 255, 255), colors)
 }
 
 const portraitPicker = $<HTMLInputElement>('portraitPicker')
@@ -386,20 +406,11 @@ const handlePortraitChange = () => {
     try {
       const { preparePortrait } = await import('./portrait-detect.ts')
       const prepared = await preparePortrait(img, width / (height * aspect))
-      // palette from the image at stitch size; face pixels count double
-      const rgba = rasterize(prepared.image, width, height)
-      const alpha = rasterize(prepared.mask, width, height)
-      const { face } = prepared
-      const weight = Float32Array.from({ length: width * height }, (_, i) => {
-        const x = (i % width) / width
-        const y = Math.floor(i / width) / height
-        const inFace = x >= face.x && x < face.x + face.w && y >= face.y && y < face.y + face.h
-        return (alpha[i * 4 + 3] / 255) * (inFace ? 2 : 1)
-      })
-      const colors = portraitPalette(rgba, weight, rgbToOklab(255, 255, 255))
-      importedImage = { image: prepared.image, colors, crop: { ...NO_CROP }, pixelated: false, portrait: { features: prepared.features, mask: prepared.mask } }
+      const { image, mask, face, features } = prepared
+      const palette = portraitColors(image, mask, face)
+      importedImage = { image, colors: palette, crop: { ...NO_CROP }, pixelated: false, portrait: { features, mask, face } }
       cells = portraitCells(width, height)
-      threads = threadsForColors(colors, catalog)
+      threads = threadsForColors(palette, catalog)
       updatePatternInfo()
       updateSelectedColor()
       render()
@@ -501,7 +512,7 @@ const saveState = () => {
 
 const saveStateNow = async () => {
   clearTimeout(saveId)
-  const hash = await encodeState({ width, height, aspect, cells, threads })
+  const hash = await encodeState({ width, height, aspect, cells, threads, colors })
   window.history.replaceState(null, '', `#${hash}`)
 }
 
@@ -510,6 +521,9 @@ const tryLoadState = async () => {
   try {
     const state = await decodeState(location.hash)
     threads = state.threads
+    colors = state.colors
+    paletteIndex = Math.min(paletteIndex, colors - 1)
+    updateColorsUI()
     aspect = state.aspect
     setCanvasSize(state.width, state.height, state)
     updateSelectedColor()
@@ -559,7 +573,7 @@ const EXPORT_ACTIONS: Record<string, () => void> = {
   preview: onExportClick,
 }
 
-const getPattern = (): KnitPattern => ({ width, height, indexes: cells.slice() })
+const getPattern = (): KnitPattern => ({ width, height, indexes: cells.slice(), colors })
 
 const updateSerialBtn = () => {
   serialBtn.dataset.tooltip = machine.connected
@@ -580,6 +594,7 @@ const updateMachineInfo = () => {
 const updatePatternInfo = () => {
   patternInfo.innerText = [
     `${width} × ${height}`,
+    `${colors} colors`,
     `ratio ${aspect}`,
     ...(importedImage ? ['image kept for resizing until you draw'] : []),
   ].join(' · ')
@@ -783,12 +798,58 @@ const dragArea = (el: HTMLElement, onMove: (x: number, y: number) => void) => {
 const LONG_PRESS_MS = 500
 const DRAG_THRESHOLD = 8
 
-/** The palette slot whose button is under clientY (clamped to the first and last). */
+/** The palette slot whose button is under clientY (clamped to the first and last shown). */
 const slotAtY = (clientY: number) => {
-  const tops = paletteBtns.map((b) => b.getBoundingClientRect())
+  const tops = paletteBtns.slice(0, colors).map((b) => b.getBoundingClientRect())
   if (clientY < tops[0].top) return 0
   const i = tops.findIndex((r) => clientY >= r.top && clientY < r.bottom)
-  return i === -1 ? paletteBtns.length - 1 : i
+  return i === -1 ? tops.length - 1 : i
+}
+
+// --- number of colors (2..4): fewer colors hide the last slots
+
+const colorsBtn = $('colorsBtn')
+const colorsMenu = $('colorsMenu')
+
+const updateColorsUI = () => {
+  paletteBtns.forEach((btn, i) => (btn.hidden = i >= colors))
+  colorsBtn.innerHTML = `<span>${colors}</span><span>colors</span>`
+  for (const b of colorsMenu.children) b.classList.toggle('selected', Number((b as HTMLElement).dataset.colors) === colors)
+  updatePatternInfo()
+}
+
+const toggleColorsMenu = (open = colorsMenu.hidden) => {
+  colorsMenu.hidden = !open
+  colorsBtn.classList.toggle('open', open)
+  if (open) colorsMenu.style.top = `${colorsBtn.offsetTop}px`
+}
+
+/**
+ * Knit with n colors. A held image is quantized again to n colors (its slots and yarns are chosen
+ * anew); drawn stitches of a dropped slot take the kept yarn nearest to theirs.
+ */
+const setColors = (n: number) => {
+  if (n === colors) return
+  closeThreadPicker()
+  colors = n
+  const held = importedImage
+  if (held?.portrait) {
+    held.colors = portraitColors(held.image as HTMLCanvasElement, held.portrait.mask, held.portrait.face)
+    cells = portraitCells(width, height)
+    threads = threadsForColors(held.colors, catalog)
+  } else if (held) {
+    const imported = indexImage(rasterize(held.image, width, height, held.crop, held.pixelated), width, height, catalog, n)
+    held.colors = imported.imageColors
+    cells = imported.cells
+    threads = imported.threads
+  } else {
+    cells = reduceColors(cells, threads, n)
+  }
+  paletteIndex = Math.min(paletteIndex, n - 1)
+  updateColorsUI()
+  updateSelectedColor()
+  render()
+  saveState()
 }
 
 /** Move a slot to another position: same image, different slot numbers (what the machine gets). */
@@ -1051,6 +1112,7 @@ const init = () => {
   fillBtn.addEventListener('click', () => setTool('fill'))
   brushSizeBtn.addEventListener('click', (e) => {
     e.stopPropagation()
+    toggleColorsMenu(false)
     toggleBrushMenu()
   })
   brushMenu.addEventListener('click', (e) => {
@@ -1060,6 +1122,22 @@ const init = () => {
     setBrushSize(Number(b.dataset.size))
     toggleBrushMenu(false)
   })
+  colorsMenu.innerHTML = Array.from({ length: SLOTS - MIN_COLORS + 1 }, (_, i) => MIN_COLORS + i)
+    .map((n) => `<button data-colors="${n}">${n}</button>`)
+    .join('')
+  colorsBtn.addEventListener('click', (e) => {
+    e.stopPropagation()
+    toggleBrushMenu(false)
+    toggleColorsMenu()
+  })
+  colorsMenu.addEventListener('click', (e) => {
+    e.stopPropagation()
+    const b = (e.target as HTMLElement).closest('button')
+    if (!b) return
+    setColors(Number(b.dataset.colors))
+    toggleColorsMenu(false)
+  })
+  updateColorsUI()
   // a stroke ends wherever the button is released
   window.addEventListener('mouseup', handleCanvasMouseUp)
   updateToolUI()
@@ -1068,6 +1146,7 @@ const init = () => {
     toggleMachineMenu(false)
     toggleGallery(false)
     toggleBrushMenu(false)
+    toggleColorsMenu(false)
     toggleExportMenu(false)
     if (!pointerFromPicker) closeThreadPicker()
     pointerFromPicker = false
@@ -1077,6 +1156,7 @@ const init = () => {
     toggleMachineMenu(false)
     toggleGallery(false)
     toggleBrushMenu(false)
+    toggleColorsMenu(false)
     toggleExportMenu(false)
     // first Escape leaves the yarn editor, the next one closes the picker
     if (sizeStart) cancelSize()
@@ -1215,7 +1295,7 @@ const init = () => {
     (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement) return
       const digit = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code)
-      if (digit !== -1) changePaletteIndex(digit)
+      if (digit !== -1 && digit < colors) changePaletteIndex(digit)
       else if (e.code === 'KeyP') setTool('pencil')
       else if (e.code === 'KeyF') setTool('fill')
       else if (e.code === 'BracketLeft') stepBrushSize(-1)
