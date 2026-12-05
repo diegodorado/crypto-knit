@@ -4,6 +4,13 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Crypto-Knit</title>
+    <!-- black until the app has started and its fonts are in (no flash of unstyled page);
+         shown anyway after 4s in case the script fails -->
+    <style>
+      html { background: #111; color-scheme: dark; }
+      body:not(.ready) { visibility: hidden; animation: reveal 0s 4s forwards; }
+      @keyframes reveal { to { visibility: visible; } }
+    </style>
     <meta name="description" content="" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />

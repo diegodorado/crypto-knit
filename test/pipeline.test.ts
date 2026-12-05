@@ -1,6 +1,6 @@
 // Run: yarn test
 import assert from 'node:assert/strict'
-import { CLEANUP_KNOB, IMAGE_STEPS, IMAGE_STEP_INFO, PHOTO_DEFAULTS, PIXEL_DEFAULTS, cleanup, downsample, isOn, processImage, softenMask, validOrder, withStep, workScale } from '../src/pipeline.ts'
+import { CLEANUP_KNOB, IMAGE_STEPS, IMAGE_STEP_INFO, PHOTO_DEFAULTS, PIXEL_DEFAULTS, boxBlur, cleanup, downsample, isOn, newStepCache, processImage, softenMask, validOrder, withStep, workScale } from '../src/pipeline.ts'
 
 /** Every step on, every knob neutral: the image must come out as it went in. */
 const NEUTRAL = { ...PHOTO_DEFAULTS, off: [], simplify: 0, brightness: 0, contrast: 0, saturation: 0, warmth: 0, sharpen: 0, outline: 0 }
@@ -123,13 +123,61 @@ function testOnOffAndOrder() {
   assert.ok(IMAGE_STEPS.every((id) => !isOn(PIXEL_DEFAULTS, id)), 'pixel art starts with every image step off')
 }
 
+function testCache() {
+  // a cached run gives what a fresh one gives, through changes, toggles, reorders and previews
+  const w = 24, h = 20
+  const rgba = gray(w, h, 0)
+  for (let i = 0; i < w * h; i++) rgba.set([(i * 37) % 256, (i * 11) % 256, (i * 5) % 200, 255], i * 4)
+  const mask = Float32Array.from({ length: w * h }, (_, i) => (i % w) / w)
+  const cache = newStepCache()
+  let s = { ...PHOTO_DEFAULTS, off: [] as typeof PHOTO_DEFAULTS.off }
+  const changes: ((x: typeof s) => typeof s)[] = [
+    (x) => x,
+    (x) => ({ ...x, contrast: 0.6 }),
+    (x) => ({ ...x, simplify: 1 }),
+    (x) => withStep(x, 'saturation', false),
+    (x) => ({ ...x, order: [...x.order].reverse() }),
+    (x) => ({ ...x, softness: 0.8 }),
+    (x) => withStep(x, 'background', false),
+    (x) => ({ ...x, warmth: -0.5 }),
+  ]
+  for (const change of changes) {
+    s = change(s)
+    for (const m of [mask, null])
+      for (const stop of [undefined, 'contrast', 'outline'] as const) {
+        const fresh = processImage(rgba, w, h, 2, s, m, stop)
+        const cached = processImage(rgba, w, h, 2, s, m, stop, cache)
+        assert.deepEqual([...cached], [...fresh], `${JSON.stringify(s)} stop ${stop}`)
+      }
+  }
+}
+
+function testBoxBlur() {
+  // the running-sum blur against the plain average, edges clamped
+  const w = 7, h = 5, r = 2
+  const src = Float32Array.from({ length: w * h }, (_, i) => (i * 13) % 17)
+  const at = (x: number, y: number) => src[Math.min(h - 1, Math.max(0, y)) * w + Math.min(w - 1, Math.max(0, x))]
+  const out = boxBlur(src, w, h, r)
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      // separable: rows first, then columns, each clamped
+      let sum = 0
+      for (let dy = -r; dy <= r; dy++) {
+        let row = 0
+        for (let dx = -r; dx <= r; dx++) row += at(x + dx, y + dy)
+        sum += row
+      }
+      assert.ok(Math.abs(out[y * w + x] - sum / 25) < 1e-4, `${x},${y}`)
+    }
+}
+
 function testSteps() {
   // every knob names a setting, and every setting has a control
   const keys = new Set([...Object.values(IMAGE_STEP_INFO).map((i) => i.knob.key), CLEANUP_KNOB.key, 'face', 'order', 'off', 'yarns'])
   assert.deepEqual([...keys].sort(), Object.keys(PHOTO_DEFAULTS).sort())
 }
 
-for (const t of [testNeutral, testTones, testBackgroundAndStop, testSharpenOutline, testDownsample, testCleanup, testOnOffAndOrder, testSteps]) {
+for (const t of [testNeutral, testTones, testBackgroundAndStop, testSharpenOutline, testDownsample, testCleanup, testOnOffAndOrder, testCache, testBoxBlur, testSteps]) {
   t()
   console.log(`ok ${t.name}`)
 }

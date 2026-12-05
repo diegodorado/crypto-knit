@@ -7,6 +7,7 @@ import {
   type ImageStepId,
   type Knob,
   type PipelineSettings,
+  type StepCache,
   CLEANUP_KNOB,
   IMAGE_STEP_INFO,
   PHOTO_DEFAULTS,
@@ -14,6 +15,7 @@ import {
   cleanup,
   downsample,
   isOn,
+  newStepCache,
   processImage,
   validOrder,
   withStep,
@@ -412,6 +414,16 @@ const sourceRect = (held: Held, w: number, h: number): Box => {
   }
 }
 
+/**
+ * Per image: the last crop of it (and of its person mask) at work resolution, and what the image
+ * steps made of it. A knob then reruns only from its own step, and the crop is redrawn only when
+ * the frame, the crop or the size change. Kept the same arrays, so the step cache can tell.
+ */
+const pipelineCaches = new WeakMap<
+  HTMLImageElement | HTMLCanvasElement,
+  { key: string; raw: Uint8ClampedArray; mask: Float32Array | null; steps: StepCache }
+>()
+
 /** The pipeline's image at work resolution, after `stopAfter` (or all image steps). */
 const pipelineImage = (held: Held, w: number, h: number, stopAfter?: ImageStepId | 'face') => {
   const k = held.pixelated ? 1 : workScale(w, h)
@@ -419,16 +431,23 @@ const pipelineImage = (held: Held, w: number, h: number, stopAfter?: ImageStepId
   const H = h * k
   const [iw, ih] = imageSize(held.image)
   const rect = sourceRect(held, w, h)
-  const raw = rasterizeRect(held.image, iw, ih, rect, W, H, held.pixelated, '#ffffff')
   const det = held.detection
-  const mask =
-    det && isOn(held.settings, 'background')
+  const withMask = !!det && isOn(held.settings, 'background')
+  const key = JSON.stringify([W, H, rect, held.pixelated, withMask && det.mask.width])
+  let cached = pipelineCaches.get(held.image)
+  if (!cached || cached.key !== key) {
+    const raw = rasterizeRect(held.image, iw, ih, rect, W, H, held.pixelated, '#ffffff')
+    const mask = withMask
       ? (() => {
           const m = rasterizeRect(det.mask, iw, ih, rect, W, H, false, null)
           return Float32Array.from({ length: W * H }, (_, i) => m[i * 4 + 3] / 255)
         })()
       : null
-  const rgba = stopAfter === 'face' ? raw : processImage(raw, W, H, k, held.settings, mask, stopAfter)
+    cached = { key, raw, mask, steps: cached?.steps ?? newStepCache() }
+    pipelineCaches.set(held.image, cached)
+  }
+  const { raw, mask } = cached
+  const rgba = stopAfter === 'face' ? raw : processImage(raw, W, H, k, held.settings, mask, stopAfter, cached.steps)
   return { rgba, W, H, k, mask, rect }
 }
 
@@ -1892,3 +1911,8 @@ const onResize = () => {
 }
 
 init()
+
+/** Show the page (hidden by the inline style) once the fonts are in, or after 1.5s at most. */
+Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 1500))]).then(() =>
+  requestAnimationFrame(() => document.body.classList.add('ready'))
+)

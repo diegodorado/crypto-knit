@@ -6,7 +6,6 @@
 // Finding the face and cutting out the person need MediaPipe and the browser (portrait-detect.ts);
 // framing and rasterizing need a canvas (app.ts). This module only sees RGBA arrays.
 
-import { oklabToRgb, rgbToOklab } from './color.ts'
 import { SLOTS } from './pattern.ts'
 
 /** The image steps that can be turned off and reordered (Find face is always first). */
@@ -120,61 +119,160 @@ export function softenMask(alpha: Float32Array, softness: number): Float32Array 
   })
 }
 
-/** Separable box blur of one channel, radius r (edges clamped). */
+/** Separable box blur of one channel, radius r (edges clamped), with running sums. */
 export function boxBlur(src: Float32Array, w: number, h: number, r: number): Float32Array {
   const tmp = new Float32Array(src.length)
   const out = new Float32Array(src.length)
   const n = 2 * r + 1
-  for (let y = 0; y < h; y++)
+  for (let y = 0; y < h; y++) {
+    const row = y * w
+    let sum = 0
+    for (let k = -r; k <= r; k++) sum += src[row + Math.min(w - 1, Math.max(0, k))]
     for (let x = 0; x < w; x++) {
-      let sum = 0
-      for (let k = -r; k <= r; k++) sum += src[y * w + Math.min(w - 1, Math.max(0, x + k))]
-      tmp[y * w + x] = sum / n
+      tmp[row + x] = sum / n
+      sum += src[row + Math.min(w - 1, x + r + 1)] - src[row + Math.max(0, x - r)]
     }
-  for (let y = 0; y < h; y++)
-    for (let x = 0; x < w; x++) {
-      let sum = 0
-      for (let k = -r; k <= r; k++) sum += tmp[Math.min(h - 1, Math.max(0, y + k)) * w + x]
+  }
+  for (let x = 0; x < w; x++) {
+    let sum = 0
+    for (let k = -r; k <= r; k++) sum += tmp[Math.min(h - 1, Math.max(0, k)) * w + x]
+    for (let y = 0; y < h; y++) {
       out[y * w + x] = sum / n
+      sum += tmp[Math.min(h - 1, y + r + 1) * w + x] - tmp[Math.max(0, y - r) * w + x]
     }
+  }
   return out
 }
 
+/** Bilateral color weight exp(-d / (2 * 0.08^2)) for a squared color distance d, from a table. */
+const SIGMA_COLOR = 2 * 0.08 * 0.08
+/** Past this distance the weight is under 1e-5: counted as 0. */
+const COLOR_CUTOFF = SIGMA_COLOR * 11.5
+const COLOR_STEPS = 2048
+const COLOR_WEIGHT = Float32Array.from({ length: COLOR_STEPS + 1 }, (_, i) => Math.exp(-((i / COLOR_STEPS) * COLOR_CUTOFF) / SIGMA_COLOR))
+/** 5x5 spatial weights by ring: the center, the 8 around it, the 16 outside. */
+const SPATIAL = [1, 0.6, 0.2]
+
 /** One bilateral pass, 5x5: neighbors count less the more their color differs. */
 function bilateral(ch: Float32Array[], w: number, h: number) {
-  const out = ch.map((c) => new Float32Array(c.length))
-  const sigmaColor = 2 * 0.08 * 0.08
-  const spatial = [1, 0.6, 0.2]
-  for (let y = 0; y < h; y++)
+  const [r, g, b] = ch
+  const or = new Float32Array(r.length)
+  const og = new Float32Array(r.length)
+  const ob = new Float32Array(r.length)
+  const toIndex = COLOR_STEPS / COLOR_CUTOFF
+  const spatial = new Float32Array(25)
+  const inner = new Int32Array(25)
+  for (let k = 0; k < 25; k++) {
+    const dx = (k % 5) - 2
+    const dy = Math.floor(k / 5) - 2
+    spatial[k] = SPATIAL[Math.max(Math.abs(dx), Math.abs(dy))]
+    inner[k] = dy * w + dx
+  }
+  const edge = new Int32Array(25)
+  for (let y = 0; y < h; y++) {
+    const interiorY = y >= 2 && y < h - 2
     for (let x = 0; x < w; x++) {
       const i = y * w + x
-      let sr = 0, sg = 0, sb = 0, sw = 0
-      for (let dy = -2; dy <= 2; dy++) {
-        const ny = Math.min(h - 1, Math.max(0, y + dy))
-        for (let dx = -2; dx <= 2; dx++) {
-          const j = ny * w + Math.min(w - 1, Math.max(0, x + dx))
-          const d = (ch[0][j] - ch[0][i]) ** 2 + (ch[1][j] - ch[1][i]) ** 2 + (ch[2][j] - ch[2][i]) ** 2
-          const wt = spatial[Math.max(Math.abs(dx), Math.abs(dy))] * Math.exp(-d / sigmaColor)
-          sr += ch[0][j] * wt
-          sg += ch[1][j] * wt
-          sb += ch[2][j] * wt
-          sw += wt
+      // away from the edges the neighbors are at fixed offsets; at the edges they're clamped
+      let offsets = inner
+      let at = i
+      if (!interiorY || x < 2 || x >= w - 2) {
+        for (let k = 0; k < 25; k++) {
+          const nx = Math.min(w - 1, Math.max(0, x + (k % 5) - 2))
+          const ny = Math.min(h - 1, Math.max(0, y + Math.floor(k / 5) - 2))
+          edge[k] = ny * w + nx
         }
+        offsets = edge
+        at = 0
       }
-      out[0][i] = sr / sw
-      out[1][i] = sg / sw
-      out[2][i] = sb / sw
+      const cr = r[i], cg = g[i], cb = b[i]
+      let sr = 0, sg = 0, sb = 0, sw = 0
+      for (let k = 0; k < 25; k++) {
+        const j = at + offsets[k]
+        const vr = r[j], vg = g[j], vb = b[j]
+        const d = (vr - cr) * (vr - cr) + (vg - cg) * (vg - cg) + (vb - cb) * (vb - cb)
+        if (d >= COLOR_CUTOFF) continue
+        const wt = spatial[k] * COLOR_WEIGHT[(d * toIndex) | 0]
+        sr += vr * wt
+        sg += vg * wt
+        sb += vb * wt
+        sw += wt
+      }
+      // the center always counts (weight 1), so sw > 0
+      or[i] = sr / sw
+      og[i] = sg / sw
+      ob[i] = sb / sw
     }
+  }
+  return [or, og, ob]
+}
+
+/** f on 0..1 as a table, read with linear interpolation (for per-pixel pow and the like). */
+function curve(f: (v: number) => number, steps = 4096) {
+  const table = Float32Array.from({ length: steps + 2 }, (_, i) => f(Math.min(1, i / steps)))
+  return (v: number) => {
+    const t = (v <= 0 ? 0 : v >= 1 ? 1 : v) * steps
+    const i = t | 0
+    return table[i] + (table[i + 1] - table[i]) * (t - i)
+  }
+}
+
+const srgbToLinear = curve((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+const linearToSrgb = curve((c) => (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055), 8192)
+
+/**
+ * Each pixel through OKLab: f gets L, a, b and writes the new ones into `lab` (no allocation per
+ * pixel). Same math as color.ts, inlined with tables for the sRGB curves.
+ */
+function oklabMap(ch: Float32Array[], n: number, f: (lab: Float64Array) => void) {
+  const [ir, ig, ib] = ch
+  const out = [new Float32Array(n), new Float32Array(n), new Float32Array(n)]
+  const [or, og, ob] = out
+  const lab = new Float64Array(3)
+  for (let i = 0; i < n; i++) {
+    const lr = srgbToLinear(ir[i]), lg = srgbToLinear(ig[i]), lb = srgbToLinear(ib[i])
+    const l = Math.cbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb)
+    const m = Math.cbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb)
+    const s = Math.cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb)
+    lab[0] = 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s
+    lab[1] = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s
+    lab[2] = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s
+    f(lab)
+    const [L, a, b] = lab
+    const l3 = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3
+    const m3 = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3
+    const s3 = (L - 0.0894841775 * a - 1.291485548 * b) ** 3
+    or[i] = linearToSrgb(4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3)
+    og[i] = linearToSrgb(-1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3)
+    ob[i] = linearToSrgb(-0.0041960863 * l3 - 0.7034186147 * m3 + 1.707614701 * s3)
+  }
   return out
 }
 
 const luma = (r: number, g: number, b: number) => 0.299 * r + 0.587 * g + 0.114 * b
 
 /**
+ * What the image steps computed last time, step by step, so a change reruns only from the first
+ * step it affects. Keep one per image being adjusted; it is reset when the input image, the mask
+ * or the size changes (compared by identity: pass the same arrays to reuse it).
+ */
+export interface StepCache {
+  rgba?: Uint8ClampedArray | Uint8Array
+  mask?: Float32Array | null
+  base?: string
+  start?: Float32Array[]
+  /** The channels after each step in the order run, with the key of everything up to it. */
+  steps: { key: string; ch: Float32Array[] }[]
+}
+
+export const newStepCache = (): StepCache => ({ steps: [] })
+
+/**
  * Run the image steps that are on, in their order, on `rgba` (w x h, `scale` working pixels per
- * stitch), stopping after `stopAfter` if given (to preview one step). `mask` is how much each pixel is the person (0..1);
- * with it and the background step on, the background becomes white and the other steps only
- * touch the person.
+ * stitch), stopping after `stopAfter` if given (to preview one step). `mask` is how much each
+ * pixel is the person (0..1); with it and the background step on, the background becomes white
+ * and the other steps only touch the person. With a `cache`, steps whose inputs and settings are
+ * unchanged since the last call are not run again.
  */
 export function processImage(
   rgba: Uint8ClampedArray | Uint8Array,
@@ -183,16 +281,30 @@ export function processImage(
   scale: number,
   s: PipelineSettings,
   mask: Float32Array | null = null,
-  stopAfter?: ImageStepId
+  stopAfter?: ImageStepId,
+  cache: StepCache = newStepCache()
 ): Uint8ClampedArray {
   const n = w * h
-  let ch = [0, 1, 2].map((c) => Float32Array.from({ length: n }, (_, i) => rgba[i * 4 + c] / 255))
   const person = isOn(s, 'background') && mask ? softenMask(mask, s.softness) : null
+  // everything that every step depends on
+  const base = `${w}x${h}@${scale}|${person ? s.softness : 'whole'}`
+  if (cache.rgba !== rgba || cache.mask !== mask || cache.base !== base) {
+    cache.rgba = rgba
+    cache.mask = mask
+    cache.base = base
+    cache.start = [0, 1, 2].map((c) => {
+      const out = new Float32Array(n)
+      for (let i = 0; i < n; i++) out[i] = rgba[i * 4 + c] / 255
+      return out
+    })
+    cache.steps = []
+  }
+  let ch = cache.start!
   /** Mix a processed channel set back by the person weight (the background keeps its color). */
   const blend = (next: Float32Array[]) =>
     person ? next.map((c, k) => c.map((v, i) => person[i] * v + (1 - person[i]) * ch[k][i])) : next
 
-  const run: Record<string, () => void> = {
+  const run: Record<ImageStepId, () => void> = {
     background: () => {
       if (person) ch = ch.map((c) => c.map((v, i) => person[i] * v + (1 - person[i])))
     },
@@ -204,7 +316,8 @@ export function processImage(
     brightness: () => {
       if (!s.brightness) return
       const gamma = 2 ** -s.brightness
-      ch = blend(ch.map((c) => c.map((v) => v ** gamma)))
+      const f = curve((v) => v ** gamma)
+      ch = blend(ch.map((c) => c.map(f)))
     },
     contrast: () => {
       if (!s.contrast) return
@@ -221,11 +334,20 @@ export function processImage(
     },
     saturation: () => {
       if (!s.saturation) return
-      ch = blend(oklabMap(ch, n, (lab) => ({ L: lab.L, a: lab.a * (1 + s.saturation), b: lab.b * (1 + s.saturation) })))
+      const k = 1 + s.saturation
+      ch = blend(oklabMap(ch, n, (lab) => {
+        lab[1] *= k
+        lab[2] *= k
+      }))
     },
     warmth: () => {
       if (!s.warmth) return
-      ch = blend(oklabMap(ch, n, (lab) => ({ L: lab.L, a: lab.a + 0.012 * s.warmth, b: lab.b + 0.045 * s.warmth })))
+      const da = 0.012 * s.warmth
+      const db = 0.045 * s.warmth
+      ch = blend(oklabMap(ch, n, (lab) => {
+        lab[1] += da
+        lab[2] += db
+      }))
     },
     sharpen: () => {
       if (!s.sharpen) return
@@ -237,41 +359,47 @@ export function processImage(
     },
     outline: () => {
       if (!s.outline) return
-      const l = Float32Array.from({ length: n }, (_, i) => luma(ch[0][i], ch[1][i], ch[2][i]))
+      const l = new Float32Array(n)
+      for (let i = 0; i < n; i++) l[i] = luma(ch[0][i], ch[1][i], ch[2][i])
       const soft = boxBlur(l, w, h, Math.max(1, Math.round(scale / 3)))
       const edge = new Float32Array(n)
       for (let y = 1; y < h - 1; y++)
         for (let x = 1; x < w - 1; x++) {
-          const at = (dx: number, dy: number) => soft[(y + dy) * w + x + dx]
-          const gx = at(1, -1) + 2 * at(1, 0) + at(1, 1) - at(-1, -1) - 2 * at(-1, 0) - at(-1, 1)
-          const gy = at(-1, 1) + 2 * at(0, 1) + at(1, 1) - at(-1, -1) - 2 * at(0, -1) - at(1, -1)
+          const i = y * w + x
+          const gx = soft[i - w + 1] + 2 * soft[i + 1] + soft[i + w + 1] - soft[i - w - 1] - 2 * soft[i - 1] - soft[i + w - 1]
+          const gy = soft[i + w - 1] + 2 * soft[i + w] + soft[i + w + 1] - soft[i - w - 1] - 2 * soft[i - w] - soft[i - w + 1]
           // a strong edge at stitch scale is about 0.3 here
-          edge[y * w + x] = clamp01(Math.hypot(gx, gy) * (scale / 1.2))
+          edge[i] = clamp01(Math.hypot(gx, gy) * (scale / 1.2))
         }
       ch = blend(ch.map((c) => c.map((v, i) => v * (1 - s.outline * edge[i]))))
     },
   }
-  for (const id of validOrder(s.order)) {
-    if (isOn(s, id)) run[id]()
+  let key = ''
+  const order = validOrder(s.order)
+  for (let at = 0; at < order.length; at++) {
+    const id = order[at]
+    const on = isOn(s, id)
+    key += `|${id}:${on ? s[IMAGE_STEP_INFO[id].knob.key] : 'off'}`
+    const hit = cache.steps[at]
+    if (hit?.key === key) ch = hit.ch
+    else {
+      if (on) run[id]()
+      cache.steps[at] = { key, ch }
+      cache.steps.length = at + 1
+    }
     if (id === stopAfter) break
   }
+  return toRgba8(ch, rgba, n)
+}
+
+/** Channels back to RGBA bytes, alpha from the input. */
+function toRgba8(ch: Float32Array[], rgba: Uint8ClampedArray | Uint8Array, n: number) {
   const out = new Uint8ClampedArray(n * 4)
   for (let i = 0; i < n; i++) {
     out[i * 4] = ch[0][i] * 255
     out[i * 4 + 1] = ch[1][i] * 255
     out[i * 4 + 2] = ch[2][i] * 255
     out[i * 4 + 3] = rgba[i * 4 + 3]
-  }
-  return out
-}
-
-function oklabMap(ch: Float32Array[], n: number, f: (lab: { L: number; a: number; b: number }) => { L: number; a: number; b: number }) {
-  const out = ch.map(() => new Float32Array(n))
-  for (let i = 0; i < n; i++) {
-    const [r, g, b] = oklabToRgb(f(rgbToOklab(ch[0][i] * 255, ch[1][i] * 255, ch[2][i] * 255)))
-    out[0][i] = r / 255
-    out[1][i] = g / 255
-    out[2][i] = b / 255
   }
   return out
 }
