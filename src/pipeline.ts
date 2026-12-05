@@ -3,21 +3,18 @@
 // copy `scale` times the stitch grid, so the filters can work below one stitch; then the image is
 // averaged down to one pixel per stitch.
 //
-// Finding the face and cutting out the person need MediaPipe and the browser (portrait-detect.ts);
-// framing and rasterizing need a canvas (app.ts). This module only sees RGBA arrays.
+// Cutting out the person needs MediaPipe and the browser (portrait-detect.ts); drawing the
+// picture through the view (zoom, pan, rotation) needs a canvas (app.ts). This module only sees
+// RGBA arrays, and works out the view's transform.
 
 import { SLOTS } from './pattern.ts'
 
-/** The image steps that can be turned off and reordered (Find face is always first). */
+/** The image steps that can be turned off and reordered (they run after the view). */
 export type ImageStepId = 'background' | 'simplify' | 'brightness' | 'contrast' | 'saturation' | 'warmth' | 'sharpen' | 'outline'
 
 export const IMAGE_STEPS: ImageStepId[] = ['background', 'simplify', 'brightness', 'contrast', 'saturation', 'warmth', 'sharpen', 'outline']
 
 export interface PipelineSettings {
-  /** Frame head and shoulders around the largest face. */
-  face: boolean
-  /** Frame size around the face: 1 is head and shoulders, less is tighter, more is wider. */
-  frame: number
   /** The image steps in the order they run. */
   order: ImageStepId[]
   /** The image steps turned off. */
@@ -46,8 +43,6 @@ export interface PipelineSettings {
 
 /** For photos: what worked best for portraits so far; the steps that are off start at a useful value. */
 export const PHOTO_DEFAULTS: PipelineSettings = {
-  face: false,
-  frame: 1,
   order: [...IMAGE_STEPS],
   off: ['background', 'brightness', 'saturation', 'warmth', 'outline'],
   softness: 0.3,
@@ -91,8 +86,7 @@ export interface Knob {
 }
 
 /** The image steps' labels and knobs, for the dialog. */
-export const IMAGE_STEP_INFO: Record<ImageStepId | 'face', { label: string; knob: Knob; hint: string }> = {
-  face: { label: 'Find face', knob: { key: 'frame', min: 0.6, max: 1.6, step: 0.05 }, hint: 'Frame head and shoulders around the face · knob: frame size' },
+export const IMAGE_STEP_INFO: Record<ImageStepId, { label: string; knob: Knob; hint: string }> = {
   background: { label: 'Background', knob: { key: 'softness', min: 0, max: 1, step: 0.05 }, hint: 'Flat background behind the person · knob: edge softness' },
   simplify: { label: 'Simplify', knob: { key: 'simplify', min: 0, max: 5, step: 1 }, hint: 'Smooth texture and noise, keep edges' },
   brightness: { label: 'Brightness', knob: { key: 'brightness', min: -1, max: 1, step: 0.05 }, hint: 'Midtones darker or lighter' },
@@ -104,6 +98,66 @@ export const IMAGE_STEP_INFO: Record<ImageStepId | 'face', { label: string; knob
 }
 
 export const CLEANUP_KNOB: Knob = { key: 'cleanup', min: 1, max: 6, step: 1 }
+
+/**
+ * How the picture sits in the frame the image steps work on, set per picture (not remembered):
+ * zoom 1 fills the frame, pan moves the center by a fraction of the picture's width or height,
+ * rotation in degrees, clockwise.
+ */
+export interface View {
+  zoom: number
+  panX: number
+  panY: number
+  rotate: number
+}
+
+export const NO_VIEW: View = { zoom: 1, panX: 0, panY: 0, rotate: 0 }
+
+/** The view's rows in the dialog, always first and in this order. */
+export const VIEW_INFO: { key: keyof View; label: string; min: number; max: number; step: number; hint: string }[] = [
+  { key: 'zoom', label: 'Zoom', min: 0.5, max: 6, step: 0.05, hint: 'Closer or farther · or scroll on the picture' },
+  { key: 'panX', label: 'Pan ↔', min: -0.5, max: 0.5, step: 0.01, hint: 'Left or right · or drag the picture' },
+  { key: 'panY', label: 'Pan ↕', min: -0.5, max: 0.5, step: 0.01, hint: 'Up or down · or drag the picture' },
+  { key: 'rotate', label: 'Rotate', min: -180, max: 180, step: 1, hint: 'Turn the picture, in degrees' },
+]
+
+/** A 2D affine transform in canvas setTransform order: x' = a x + c y + e, y' = b x + d y + f. */
+export type Affine = [number, number, number, number, number, number]
+
+/**
+ * From picture pixels to the W x H frame: the region `rect` of the picture fills the frame at
+ * zoom 1, the view's center (rect's center plus the pan) stays in the frame's middle, and the
+ * picture turns around it.
+ */
+export function viewTransform(view: View, rect: Rect, W: number, H: number): Affine {
+  const sx = (W / rect.w) * view.zoom
+  const sy = (H / rect.h) * view.zoom
+  const t = (view.rotate * Math.PI) / 180
+  const cos = Math.cos(t)
+  const sin = Math.sin(t)
+  const a = sx * cos
+  const b = sy * sin
+  const c = -sx * sin
+  const d = sy * cos
+  const px = rect.x + rect.w * (0.5 + view.panX)
+  const py = rect.y + rect.h * (0.5 + view.panY)
+  return [a, b, c, d, W / 2 - (a * px + c * py), H / 2 - (b * px + d * py)]
+}
+
+export const applyAffine = ([a, b, c, d, e, f]: Affine, x: number, y: number) => ({ x: a * x + c * y + e, y: b * x + d * y + f })
+
+/**
+ * The view after dragging the frame by (dx, dy) frame pixels: the picture follows the pointer
+ * (the move turned back into picture pixels, then into pan).
+ */
+export function panBy(view: View, rect: Rect, W: number, H: number, dx: number, dy: number): View {
+  const [a, b, c, d] = viewTransform(view, rect, W, H)
+  const det = a * d - b * c
+  const ix = (d * dx - c * dy) / det
+  const iy = (a * dy - b * dx) / det
+  const clampPan = (v: number) => Math.max(-0.5, Math.min(0.5, v))
+  return { ...view, panX: clampPan(view.panX - ix / rect.w), panY: clampPan(view.panY - iy / rect.h) }
+}
 
 /**
  * The image steps work on the picture at its own proportions, this many pixels on its long side,

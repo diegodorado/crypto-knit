@@ -1,11 +1,18 @@
 import knitShader from './knit.frag?raw'
 import { type Hsv, hexToHsv, hsvToHex, rgbToOklab } from './color.ts'
 import { type GalleryImage, loadGallery } from './gallery.ts'
-import { type Box, frameFace, keepAround, personIsYarn, portraitPalette } from './portrait.ts'
+import { type Box, keepAround, personIsYarn, portraitPalette } from './portrait.ts'
 import type { Detection } from './portrait-detect.ts'
 import {
+  type Affine,
   type ImageStepId,
   type Knob,
+  type View,
+  NO_VIEW,
+  VIEW_INFO,
+  applyAffine,
+  panBy,
+  viewTransform,
   type PipelineSettings,
   type StepCache,
   CLEANUP_KNOB,
@@ -341,11 +348,13 @@ let importedImage: {
   image: HTMLImageElement | HTMLCanvasElement
   /** The palette from the last pipeline run; kept when only the size or crop changes. */
   colors: ImageColors
-  /** Percent per edge, of the image or of the frame around the face. */
+  /** Percent per edge of the image (the Size pane's crop). */
   crop: Crop
+  /** Zoom, pan and rotation, for this picture only. */
+  view: View
   pixelated: boolean
   settings: PipelineSettings
-  /** Face and person, found once Find face or Background is turned on. */
+  /** Face and person, found once Background is turned on. */
   detection: Detection | null
   /** Why there is no detection: still loading, or what went wrong. */
   detectionNote?: string
@@ -355,15 +364,15 @@ const imageSize = (image: HTMLImageElement | HTMLCanvasElement) =>
   image instanceof HTMLImageElement ? [image.naturalWidth, image.naturalHeight] : [image.width, image.height]
 
 /**
- * Draw the part `rect` (in image pixels) of an image-sized source onto a w x h canvas, as RGBA.
+ * Draw an image-sized source through `m` (from image pixels to the w x h canvas), as RGBA.
  * `source` covers the whole image at its own resolution (the photo, or the person mask). What
  * falls outside the image is `fill` (or transparent). Pixel art scales with nearest neighbor.
  */
-const rasterizeRect = (
+const rasterizeView = (
   source: HTMLImageElement | HTMLCanvasElement,
   imageW: number,
   imageH: number,
-  rect: Box,
+  m: Affine,
   w: number,
   h: number,
   pixelated: boolean,
@@ -380,9 +389,8 @@ const rasterizeRect = (
   tmpCtx.imageSmoothingEnabled = !pixelated
   tmpCtx.imageSmoothingQuality = 'high'
   const [sw, sh] = imageSize(source)
-  const kx = w / rect.w
-  const ky = h / rect.h
-  tmpCtx.drawImage(source, 0, 0, sw, sh, -rect.x * kx, -rect.y * ky, imageW * kx, imageH * ky)
+  tmpCtx.setTransform(...m)
+  tmpCtx.drawImage(source, 0, 0, sw, sh, 0, 0, imageW, imageH)
   return tmpCtx.getImageData(0, 0, w, h).data
 }
 
@@ -395,38 +403,26 @@ const maskToRgba = (mask: Float32Array) => {
   return out
 }
 
-/** Width / height of the head-and-shoulders frame around a face (the pattern is cut out of it). */
-const FACE_FRAME_RATIO = 0.8
-
 /**
- * The part of the picture the image steps work on: the frame around the face (if on), then the
- * crop. It doesn't depend on the pattern's size; stage 2 cuts the pattern's shape out of it.
+ * The part of the picture that fills the frame before the view (zoom, pan, rotation): the
+ * picture less the crop. It doesn't depend on the pattern's size; stage 2 cuts the pattern's
+ * shape out of the frame.
  */
 const sourceRect = (held: Held): Box => {
   const [iw, ih] = imageSize(held.image)
-  let r: Box = { x: 0, y: 0, w: iw, h: ih }
-  const face = held.settings.face ? held.detection?.face : null
-  if (face) {
-    const f = frameFace(face, FACE_FRAME_RATIO, { w: iw, h: ih })
-    // the frame size knob grows or shrinks it around the face, which frameFace puts 42% down
-    const k = held.settings.frame
-    const cx = f.x + f.w / 2
-    const cy = f.y + f.h * 0.42
-    r = { x: cx - (f.w * k) / 2, y: cy - f.h * k * 0.42, w: f.w * k, h: f.h * k }
-  }
   const c = held.crop
   return {
-    x: r.x + (r.w * c.left) / 100,
-    y: r.y + (r.h * c.top) / 100,
-    w: (r.w * (100 - c.left - c.right)) / 100,
-    h: (r.h * (100 - c.top - c.bottom)) / 100,
+    x: (iw * c.left) / 100,
+    y: (ih * c.top) / 100,
+    w: (iw * (100 - c.left - c.right)) / 100,
+    h: (ih * (100 - c.top - c.bottom)) / 100,
   }
 }
 
 /**
- * Per image: the last crop of it (and of its person mask) at work resolution, and what the image
- * steps made of it. A knob then reruns only from its own step, and the crop is redrawn only when
- * the frame, the crop or the size change. Kept the same arrays, so the step cache can tell.
+ * Per image: the last frame of it (and of its person mask) at work resolution, and what the image
+ * steps made of it. A knob then reruns only from its own step, and the frame is redrawn only when
+ * the view, the crop or (for pixel art) the size change. Kept the same arrays, so the step cache can tell.
  */
 const pipelineCaches = new WeakMap<
   HTMLImageElement | HTMLCanvasElement,
@@ -439,20 +435,21 @@ const pipelineCaches = new WeakMap<
  * pattern size, and the pattern is the largest centered box of its shape. Pixel art is drawn
  * straight at one pixel per stitch.
  */
-const pipelineImage = (held: Held, w: number, h: number, stopAfter?: ImageStepId | 'face') => {
+const pipelineImage = (held: Held, w: number, h: number, stopAfter?: ImageStepId | 'view') => {
   const rect = sourceRect(held)
   const [W, H] = held.pixelated ? [w, h] : workSize(rect.w, rect.h)
   const box = held.pixelated ? { x: 0, y: 0, w: W, h: H } : coverBox(W, H, w / (h * aspect))
+  const view = viewTransform(held.view, rect, W, H)
   const [iw, ih] = imageSize(held.image)
   const det = held.detection
   const withMask = !!det && isOn(held.settings, 'background')
-  const key = JSON.stringify([W, H, rect, held.pixelated, withMask && det.mask.width])
+  const key = JSON.stringify([W, H, view, held.pixelated, withMask && det.mask.width])
   let cached = pipelineCaches.get(held.image)
   if (!cached || cached.key !== key) {
-    const raw = rasterizeRect(held.image, iw, ih, rect, W, H, held.pixelated, '#ffffff')
+    const raw = rasterizeView(held.image, iw, ih, view, W, H, held.pixelated, '#ffffff')
     const mask = withMask
       ? (() => {
-          const m = rasterizeRect(det.mask, iw, ih, rect, W, H, false, null)
+          const m = rasterizeView(det.mask, iw, ih, view, W, H, false, null)
           return Float32Array.from({ length: W * H }, (_, i) => m[i * 4 + 3] / 255)
         })()
       : null
@@ -461,8 +458,18 @@ const pipelineImage = (held: Held, w: number, h: number, stopAfter?: ImageStepId
   }
   const { raw, mask } = cached
   const scale = held.pixelated ? 1 : STEP_SCALE
-  const rgba = stopAfter === 'face' ? raw : processImage(raw, W, H, scale, held.settings, mask, stopAfter, cached.steps)
-  return { rgba, W, H, box, mask, rect }
+  const rgba = stopAfter === 'view' ? raw : processImage(raw, W, H, scale, held.settings, mask, stopAfter, cached.steps)
+  return { rgba, W, H, box, mask, rect, view }
+}
+
+/** The box around a picture box's corners once mapped (turned by the view, it's no longer square). */
+const unitBounds = (b: Box, toUnit: (x: number, y: number) => { x: number; y: number }): Box => {
+  const ps = [toUnit(b.x, b.y), toUnit(b.x + b.w, b.y), toUnit(b.x, b.y + b.h), toUnit(b.x + b.w, b.y + b.h)]
+  const xs = ps.map((p) => p.x)
+  const ys = ps.map((p) => p.y)
+  const x = Math.min(...xs)
+  const y = Math.min(...ys)
+  return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y }
 }
 
 /**
@@ -472,25 +479,22 @@ const pipelineImage = (held: Held, w: number, h: number, stopAfter?: ImageStepId
  */
 const pipelineCells = (held: Held, w: number, h: number, repalette: boolean) => {
   const s = held.settings
-  const { rgba, W, H, box, mask, rect: source } = pipelineImage(held, w, h)
+  const { rgba, W, H, box, mask, view } = pipelineImage(held, w, h)
   const same = box.w === w && box.h === h && box.x === 0 && box.y === 0
   const small = same ? rgba : resampleArea(rgba, W, H, box, w, h)
   const alpha = mask ? (same ? maskToRgba(mask) : resampleArea(maskToRgba(mask), W, H, box, w, h)) : null
-  // the picture region the pattern shows, for the face and features in 0..1 of the pattern
-  const rect = {
-    x: source.x + (box.x / W) * source.w,
-    y: source.y + (box.y / H) * source.h,
-    w: (box.w / W) * source.w,
-    h: (box.h / H) * source.h,
-  }
+  // picture pixels to 0..1 of the pattern, for the face and its features
   const [iw, ih] = imageSize(held.image)
   const det = held.detection
-  const toUnit = (x: number, y: number) => ({ x: (x - rect.x) / rect.w, y: (y - rect.y) / rect.h })
+  const toUnit = (x: number, y: number) => {
+    const p = applyAffine(view, x, y)
+    return { x: (p.x - box.x) / box.w, y: (p.y - box.y) / box.h }
+  }
   const features = det?.face ? det.features.map((p) => toUnit(p.x * iw, p.y * ih)) : []
   if (repalette || !held.colors.length) {
     if (alpha && det) {
       // the person's colors, face pixels counting double, with white for the background
-      const face = det.face ? { ...toUnit(det.face.x, det.face.y), w: det.face.w / rect.w, h: det.face.h / rect.h } : null
+      const face = det.face ? unitBounds(det.face, toUnit) : null
       const weight = Float32Array.from({ length: w * h }, (_, i) => {
         const x = (i % w) / w
         const y = Math.floor(i / w) / h
@@ -568,25 +572,25 @@ const loadSettings = (pixelated: boolean): PipelineSettings => {
 
 const saveSettings = (held: Held) => localStorage.setItem(settingsKey(held.pixelated), JSON.stringify(held.settings))
 
-/** Find face and Background need the face and person detection. */
-const needsDetection = (s: PipelineSettings) => s.face || isOn(s, 'background')
+/** Background needs the person (and the face, which weighs the palette). */
+const needsDetection = (s: PipelineSettings) => isOn(s, 'background')
 
-/** Find the face and the person once, when a step needs them; then redraw. */
+/** Find the person and the face once, when Background is turned on; then redraw. */
 const ensureDetection = async () => {
   const held = importedImage
   if (!held || held.detection || held.detectionNote === 'loading' || !needsDetection(held.settings)) return
   held.detectionNote = 'loading'
   updateImportControls()
-  setStatus('Finding the face and the person… (the first time downloads ~15 MB)')
+  setStatus('Finding the person… (the first time downloads ~15 MB)')
   try {
     const { detect } = await import('./portrait-detect.ts')
     const detection = await detect(held.image)
     held.detection = detection
-    held.detectionNote = detection.face ? undefined : 'no face found'
-    setStatus(detection.face ? 'Face found' : 'No face found in the image', detection.face ? 'info' : 'warn')
+    held.detectionNote = undefined
+    setStatus('Person found')
   } catch (e) {
     held.detectionNote = 'could not load the models'
-    setStatus(`Face detection: ${(e as Error).message}`, 'error')
+    setStatus(`Person detection: ${(e as Error).message}`, 'error')
   }
   if (importedImage === held) {
     updateImportControls()
@@ -601,7 +605,7 @@ const importImage = (src: string, name: string, done?: () => void, pixelated = f
   img.crossOrigin = 'anonymous'
   img.onload = () => {
     checkpoint()
-    importedImage = { image: img, colors: [], crop: { ...NO_CROP }, pixelated, settings: loadSettings(pixelated), detection: null }
+    importedImage = { image: img, colors: [], crop: { ...NO_CROP }, view: { ...NO_VIEW }, pixelated, settings: loadSettings(pixelated), detection: null }
     done?.()
     openImportDialog(true)
     ensureDetection()
@@ -720,7 +724,7 @@ let strokeBefore: Snapshot | null = null
 /** A copy of the held image record: crop and colors are changed in place while it's held. */
 const copyHeld = (h: typeof importedImage) =>
   h
-    ? { ...h, crop: { ...h.crop }, colors: [...h.colors], settings: { ...h.settings, order: [...h.settings.order], off: [...h.settings.off] } }
+    ? { ...h, crop: { ...h.crop }, view: { ...h.view }, colors: [...h.colors], settings: { ...h.settings, order: [...h.settings.order], off: [...h.settings.off] } }
     : null
 
 const snapshot = (): Snapshot => ({
@@ -1150,10 +1154,10 @@ const setColors = (n: number) => {
   }
 }
 
-// --- import dialog, both stages always in view. 1, Image: the image steps (Find face first, the
-// others can be turned off and reordered), each with a knob and an eye, beside the image before
-// the colors. 2, Stitches: how many colors, yarns from the picture or the catalog, the cleanup,
-// beside the final stitches. Opened by every import; everything in it is one undo step, which
+// --- import dialog, both stages always in view. 1, Image: the view (zoom, pan, rotation, always
+// first), then the image steps (can be turned off and reordered), each with a knob and an eye,
+// beside the image before the colors. 2, Stitches: size, stitch ratio, how many colors, yarns from
+// the picture or the catalog, the cleanup, beside the final stitches. Opened by every import; everything in it is one undo step, which
 // Cancel takes back.
 
 const importModal = $('importModal')
@@ -1166,8 +1170,8 @@ const stitchControls = $('stitchControls')
 const matchRows = $('matchRows')
 const matchAddAllBtn = $<HTMLButtonElement>('matchAddAllBtn')
 
-/** The image step whose output the stage 1 preview shows; null for all of them. */
-let previewStep: ImageStepId | 'face' | null = null
+/** The image step whose output the stage 1 preview shows ('view': before the steps); null for all of them. */
+let previewStep: ImageStepId | 'view' | null = null
 
 const currentMatches = () => (importedImage ? yarnMatches(importedImage.colors, threads, colors) : [])
 
@@ -1215,9 +1219,14 @@ const renderImportPreview = () => {
     context.fillRect(0, box.y, box.x, box.h)
     context.fillRect(box.x + box.w, box.y, W - box.x - box.w, box.h)
   }
-  previewLabel.innerText = previewStep ? `After “${IMAGE_STEP_INFO[previewStep].label}”` : 'After all the steps that are on'
+  previewLabel.innerText =
+    previewStep === 'view'
+      ? 'Before the steps · drag to pan, scroll to zoom'
+      : previewStep
+        ? `After “${IMAGE_STEP_INFO[previewStep].label}”`
+        : 'After all the steps that are on · drag to pan, scroll to zoom'
   for (const li of stepList.children as HTMLCollectionOf<HTMLElement>)
-    li.classList.toggle('previewing', li.dataset.step === previewStep)
+    li.classList.toggle('previewing', previewStep === 'view' ? !!li.dataset.view : li.dataset.step === previewStep)
   paintPreview(importPreview, toRgba(cells, threads), width, height)
   stitchLabel.innerText = `${width} × ${height} stitches, ${colors} colors`
   renderMatchRows()
@@ -1248,16 +1257,88 @@ const renderMatchRows = () => {
   matchAddAllBtn.disabled = !matches.some((m) => m.exact && m.distance >= SAME_COLOR)
 }
 
-/** Stage 1 rows: Find face, then the image steps in their order, each with a drag handle. */
+/** Stage 1 rows: the view (fixed, always on), then the image steps in their order, each with a drag handle. */
 const buildStepList = () => {
   const held = importedImage!
-  const row = (id: ImageStepId | 'face') => {
+  const eye = (id: string, title: string) =>
+    `<button class="eye" data-eye="${id}" title="${title}"><i class="las la-eye"></i></button>`
+  const viewRows = VIEW_INFO.map(
+    (k) =>
+      `<li data-view="${k.key}" title="${k.hint}"><span class="handle fixed"></span>${eye('view', 'Preview before the steps')}<span class="name"><span class="box"></span>${k.label}</span><span class="control"><input type="range" data-view-knob="${k.key}" min="${k.min}" max="${k.max}" step="${k.step}" /><span class="value"></span></span><span class="note"><button class="reset" data-reset="${k.key}" title="Reset"><i class="las la-undo"></i></button></span></li>`
+  )
+  const stepRow = (id: ImageStepId) => {
     const info = IMAGE_STEP_INFO[id]
-    const handle = id === 'face' ? '<span class="handle fixed"></span>' : '<span class="handle" title="Drag to reorder"><i class="las la-grip-lines"></i></span>'
-    return `<li data-step="${id}" title="${info.hint}">${handle}<button class="eye" data-eye="${id}" title="Preview after this step"><i class="las la-eye"></i></button><label class="name"><input type="checkbox" data-toggle="${id}" /> ${info.label}</label><span class="control">${knobInput(info.knob)}</span><span class="note"></span></li>`
+    return `<li data-step="${id}" title="${info.hint}"><span class="handle" title="Drag to reorder"><i class="las la-grip-lines"></i></span>${eye(id, 'Preview after this step')}<label class="name"><input type="checkbox" data-toggle="${id}" /> ${info.label}</label><span class="control">${knobInput(info.knob)}</span><span class="note"></span></li>`
   }
-  stepList.innerHTML = ['face' as const, ...validOrder(held.settings.order)].map(row).join('')
+  stepList.innerHTML = [...viewRows, ...validOrder(held.settings.order).map(stepRow)].join('')
   updateStepList()
+}
+
+/** The view rows from the held view: sliders, values, reset buttons. */
+const updateViewRows = () => {
+  const held = importedImage
+  if (!held) return
+  for (const k of VIEW_INFO) {
+    const li = stepList.querySelector<HTMLElement>(`[data-view="${k.key}"]`)
+    if (!li) continue
+    const value = held.view[k.key]
+    li.querySelector<HTMLInputElement>('input')!.value = `${value}`
+    li.querySelector<HTMLElement>('.value')!.innerText =
+      k.key === 'rotate' ? `${Math.round(value)}°` : k.key === 'zoom' ? `${value.toFixed(2)}×` : value.toFixed(2)
+    li.querySelector<HTMLButtonElement>('.reset')!.disabled = value === NO_VIEW[k.key]
+  }
+}
+
+/** The view changed (a slider, a drag or a scroll on the preview): redraw on the next frame. */
+const changeView = (view: View) => {
+  const held = importedImage
+  if (!held) return
+  held.view = view
+  updateViewRows()
+  scheduleRerun()
+}
+
+/** Drag the stage 1 preview to pan, scroll on it to zoom. */
+const setupPreviewPan = () => {
+  stepPreview.addEventListener('pointerdown', (e) => {
+    const held = importedImage
+    if (!held || e.button !== 0) return
+    e.preventDefault()
+    stepPreview.setPointerCapture(e.pointerId)
+    stepPreview.classList.add('panning')
+    let last = { x: e.clientX, y: e.clientY }
+    const move = (ev: PointerEvent) => {
+      const held = importedImage
+      if (!held) return
+      const rect = sourceRect(held)
+      const [W, H] = held.pixelated ? [width, height] : workSize(rect.w, rect.h)
+      const dx = ((ev.clientX - last.x) * stepPreview.width) / stepPreview.clientWidth
+      const dy = ((ev.clientY - last.y) * stepPreview.height) / stepPreview.clientHeight
+      last = { x: ev.clientX, y: ev.clientY }
+      changeView(panBy(held.view, rect, W, H, dx, dy))
+    }
+    const end = () => {
+      stepPreview.classList.remove('panning')
+      stepPreview.removeEventListener('pointermove', move)
+      stepPreview.removeEventListener('pointerup', end)
+      stepPreview.removeEventListener('pointercancel', end)
+    }
+    stepPreview.addEventListener('pointermove', move)
+    stepPreview.addEventListener('pointerup', end)
+    stepPreview.addEventListener('pointercancel', end)
+  })
+  stepPreview.addEventListener(
+    'wheel',
+    (e) => {
+      const held = importedImage
+      if (!held) return
+      e.preventDefault()
+      const { min, max } = VIEW_INFO[0]
+      const zoom = clamp(Math.round(held.view.zoom * Math.exp(-e.deltaY * 0.002) * 100) / 100, min, max)
+      changeView({ ...held.view, zoom })
+    },
+    { passive: false }
+  )
 }
 
 /** Stage 2 controls: colors, where the yarns come from, cleanup. */
@@ -1267,6 +1348,10 @@ const buildStitchControls = () => {
       <input type="number" data-size="width" min="${MIN_SIZE}" max="${MAX_WIDTH}" /> ×
       <input type="number" data-size="height" min="${MIN_SIZE}" max="${MAX_HEIGHT}" />
     </span><span class="choices presets">${presetButtons()}</span></div>
+    <div class="field" title="Stitch height / width: depends on yarn and gauge. The picture is fitted to it, so it isn't stretched once knit"><span class="name">Ratio</span><span class="control">
+      <input type="range" data-aspect min="${MIN_ASPECT}" max="${MAX_ASPECT}" step="0.01" />
+      <input type="number" data-aspect min="${MIN_ASPECT}" max="${MAX_ASPECT}" step="0.01" />
+    </span></div>
     <div class="field"><span class="name">Colors</span><span class="choices">${[2, 3, 4]
       .map((n) => `<button data-colors="${n}">${n}</button>`)
       .join('')}</span></div>
@@ -1292,12 +1377,13 @@ const updateKnob = (root: HTMLElement, k: Knob, settings: PipelineSettings, on =
 const updateStepList = () => {
   const held = importedImage
   if (!held) return
-  for (const li of stepList.children as HTMLCollectionOf<HTMLElement>) {
-    const id = li.dataset.step as ImageStepId | 'face'
-    const on = id === 'face' ? held.settings.face : isOn(held.settings, id)
+  updateViewRows()
+  for (const li of stepList.querySelectorAll<HTMLElement>('li[data-step]')) {
+    const id = li.dataset.step as ImageStepId
+    const on = isOn(held.settings, id)
     li.querySelector<HTMLInputElement>('[data-toggle]')!.checked = on
     updateKnob(li, IMAGE_STEP_INFO[id].knob, held.settings, on)
-    const detecting = (id === 'face' || id === 'background') && on && held.detectionNote
+    const detecting = id === 'background' && on && held.detectionNote
     li.querySelector<HTMLElement>('.note')!.innerText = detecting
       ? held.detectionNote === 'loading'
         ? 'loading…'
@@ -1317,7 +1403,22 @@ const updateStitchControls = () => {
   updateKnob(stitchControls, CLEANUP_KNOB, held.settings)
   for (const input of stitchControls.querySelectorAll<HTMLInputElement>('[data-size]'))
     input.value = `${input.dataset.size === 'width' ? width : height}`
+  for (const input of stitchControls.querySelectorAll<HTMLInputElement>('[data-aspect]')) input.value = `${aspect}`
   markPreset(stitchControls)
+}
+
+/**
+ * Stitch ratio changed in the dialog: the pattern is cut out of the picture at its knitted shape
+ * (taller stitches, fewer rows for the same picture), so it isn't stretched once knit. The canvas
+ * follows on Done.
+ */
+const setImportAspect = (a: number) => {
+  a = clamp(Math.round(a * 100) / 100 || aspect, MIN_ASPECT, MAX_ASPECT)
+  if (a !== aspect) {
+    aspect = a
+    rerunPipeline(false)
+  }
+  updateStitchControls()
 }
 
 /** Size changed in the dialog: rerun at the new size; the canvas follows on Done. */
@@ -1394,7 +1495,7 @@ const changeSettings = (settings: PipelineSettings, now = false) => {
 }
 
 /**
- * Drag a step row by its handle to reorder the image steps; Find face stays first. Listens on the
+ * Drag a step row by its handle to reorder the image steps; the view rows stay first. Listens on the
  * window: moving the row in the page would drop a pointer capture on its handle.
  */
 const setupStepDrag = () => {
@@ -1406,7 +1507,7 @@ const setupStepDrag = () => {
     li.classList.add('dragging')
     const move = (ev: PointerEvent) => {
       if (ev.pointerId !== e.pointerId) return
-      const rows = [...stepList.querySelectorAll<HTMLElement>('li:not([data-step="face"])')].filter((r) => r !== li)
+      const rows = [...stepList.querySelectorAll<HTMLElement>('li[data-step]')].filter((r) => r !== li)
       // the first row whose middle is below the pointer: the dragged row goes before it
       const next = rows.find((r) => {
         const b = r.getBoundingClientRect()
@@ -1421,9 +1522,7 @@ const setupStepDrag = () => {
       window.removeEventListener('pointerup', end)
       window.removeEventListener('pointercancel', end)
       li.classList.remove('dragging')
-      const order = [...stepList.children]
-        .map((r) => (r as HTMLElement).dataset.step)
-        .filter((id): id is ImageStepId => id !== 'face')
+      const order = [...stepList.querySelectorAll<HTMLElement>('li[data-step]')].map((r) => r.dataset.step as ImageStepId)
       if (importedImage && order.join() !== importedImage.settings.order.join())
         changeSettings({ ...importedImage.settings, order }, true)
     }
@@ -1764,25 +1863,32 @@ const init = () => {
     const input = e.target as HTMLInputElement
     const key = input.dataset.knob as keyof PipelineSettings | undefined
     if (key && importedImage) changeSettings({ ...importedImage.settings, [key]: Number(input.value) })
+    const viewKey = input.dataset.viewKnob as keyof View | undefined
+    if (viewKey && importedImage) changeView({ ...importedImage.view, [viewKey]: Number(input.value) })
+    if (input.dataset.aspect !== undefined && input.type === 'range') setImportAspect(Number(input.value))
   })
   stepList.addEventListener('change', (e) => {
     const input = e.target as HTMLInputElement
-    const id = input.dataset.toggle as ImageStepId | 'face' | undefined
+    const id = input.dataset.toggle as ImageStepId | undefined
     if (!id || !importedImage) return
-    const s = importedImage.settings
-    changeSettings(id === 'face' ? { ...s, face: input.checked } : withStep(s, id, input.checked), true)
+    changeSettings(withStep(importedImage.settings, id, input.checked), true)
   })
   stepList.addEventListener('click', (e) => {
-    const eye = (e.target as HTMLElement).closest<HTMLElement>('[data-eye]')
+    const target = e.target as HTMLElement
+    const reset = target.closest<HTMLElement>('[data-reset]')?.dataset.reset as keyof View | undefined
+    if (reset && importedImage) changeView({ ...importedImage.view, [reset]: NO_VIEW[reset] })
+    const eye = target.closest<HTMLElement>('[data-eye]')
     if (!eye) return
-    const id = eye.dataset.eye as ImageStepId | 'face'
+    const id = eye.dataset.eye as ImageStepId | 'view'
     previewStep = previewStep === id ? null : id
     renderImportPreview()
   })
   setupStepDrag()
+  setupPreviewPan()
   // size: on Enter, blur or the arrows (typing digit by digit would rerun at every partial number)
   stitchControls.addEventListener('change', (e) => {
     const input = e.target as HTMLInputElement
+    if (input.dataset.aspect !== undefined && input.type === 'number') setImportAspect(Number(input.value))
     if (!input.dataset.size) return
     const value = Number(input.value)
     if (input.dataset.size === 'width') setImportSize(value, height)

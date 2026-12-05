@@ -1,6 +1,6 @@
 // Run: yarn test
 import assert from 'node:assert/strict'
-import { CLEANUP_KNOB, IMAGE_STEPS, IMAGE_STEP_INFO, PHOTO_DEFAULTS, PIXEL_DEFAULTS, boxBlur, cleanup, downsample, isOn, newStepCache, processImage, softenMask, validOrder, withStep, workSize, coverBox, resampleArea, WORK_LONG_SIDE } from '../src/pipeline.ts'
+import { CLEANUP_KNOB, IMAGE_STEPS, IMAGE_STEP_INFO, PHOTO_DEFAULTS, PIXEL_DEFAULTS, boxBlur, cleanup, downsample, isOn, newStepCache, processImage, softenMask, validOrder, withStep, workSize, coverBox, resampleArea, WORK_LONG_SIDE, NO_VIEW, viewTransform, applyAffine, panBy } from '../src/pipeline.ts'
 
 /** Every step on, every knob neutral: the image must come out as it went in. */
 const NEUTRAL = { ...PHOTO_DEFAULTS, off: [], simplify: 0, brightness: 0, contrast: 0, saturation: 0, warmth: 0, sharpen: 0, outline: 0 }
@@ -196,13 +196,39 @@ function testBoxBlur() {
     }
 }
 
+function testView() {
+  const rect = { x: 10, y: 20, w: 200, h: 100 }
+  const near = (p: { x: number; y: number }, x: number, y: number) =>
+    assert.ok(Math.abs(p.x - x) < 1e-9 && Math.abs(p.y - y) < 1e-9, `${p.x},${p.y} vs ${x},${y}`)
+  // no view: the rect fills the frame
+  const id = viewTransform(NO_VIEW, rect, 400, 200)
+  near(applyAffine(id, 10, 20), 0, 0)
+  near(applyAffine(id, 210, 120), 400, 200)
+  // zoom 2 keeps the center, doubles distances
+  const z = viewTransform({ ...NO_VIEW, zoom: 2 }, rect, 400, 200)
+  near(applyAffine(z, 110, 70), 200, 100)
+  near(applyAffine(z, 210, 70), 600, 100)
+  // pan right by a quarter: the point a quarter right of center comes to the middle
+  near(applyAffine(viewTransform({ ...NO_VIEW, panX: 0.25 }, rect, 400, 200), 160, 70), 200, 100)
+  // rotate 90° clockwise: right of center goes below it
+  const r = viewTransform({ ...NO_VIEW, rotate: 90 }, rect, 400, 200)
+  near(applyAffine(r, 110, 70), 200, 100)
+  near(applyAffine(r, 160, 70), 200, 200)
+  // dragging moves the picture with the pointer, rotated or not
+  for (const view of [NO_VIEW, { ...NO_VIEW, rotate: 30, zoom: 1.5 }]) {
+    const moved = panBy(view, rect, 400, 200, 20, -10)
+    const before = applyAffine(viewTransform(view, rect, 400, 200), 100, 60)
+    near(applyAffine(viewTransform(moved, rect, 400, 200), 100, 60), before.x + 20, before.y - 10)
+  }
+}
+
 function testSteps() {
   // every knob names a setting, and every setting has a control
-  const keys = new Set([...Object.values(IMAGE_STEP_INFO).map((i) => i.knob.key), CLEANUP_KNOB.key, 'face', 'order', 'off', 'yarns'])
+  const keys = new Set([...Object.values(IMAGE_STEP_INFO).map((i) => i.knob.key), CLEANUP_KNOB.key, 'order', 'off', 'yarns'])
   assert.deepEqual([...keys].sort(), Object.keys(PHOTO_DEFAULTS).sort())
 }
 
-for (const t of [testNeutral, testTones, testBackgroundAndStop, testSharpenOutline, testDownsample, testWorkSizeAndCover, testResampleArea, testCleanup, testOnOffAndOrder, testCache, testBoxBlur, testSteps]) {
+for (const t of [testNeutral, testTones, testBackgroundAndStop, testSharpenOutline, testDownsample, testWorkSizeAndCover, testResampleArea, testCleanup, testOnOffAndOrder, testCache, testBoxBlur, testView, testSteps]) {
   t()
   console.log(`ok ${t.name}`)
 }

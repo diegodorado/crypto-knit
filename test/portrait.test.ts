@@ -1,24 +1,7 @@
 // Run: yarn test
 import assert from 'node:assert/strict'
 import { rgbToOklab } from '../src/color.ts'
-import { frameFace, keepAround, portraitPalette } from '../src/portrait.ts'
-
-function testFrameFace() {
-  const f = frameFace({ x: 100, y: 100, w: 40, h: 50 }, 0.8)
-  assert.equal(f.h, 140)
-  assert.equal(f.w, 112)
-  assert.equal(f.x + f.w / 2, 120, 'centered on the face')
-  assert.ok(f.y < 100 && f.y + f.h > 150, 'room above and below the face')
-  // a narrow pattern: the frame grows so the face takes at most half the width
-  const narrow = frameFace({ x: 100, y: 100, w: 40, h: 50 }, 0.5)
-  assert.equal(narrow.w, 80)
-  assert.equal(narrow.h, 160)
-  // a tight photo: the frame shrinks to fit inside, down to the face filling 80% of the width
-  const tight = frameFace({ x: 30, y: 40, w: 60, h: 70 }, 0.8, { w: 120, h: 160 })
-  assert.ok(tight.x >= 0 && tight.x + tight.w <= 120 + 1e-9, `inside: ${JSON.stringify(tight)}`)
-  const tighter = frameFace({ x: 10, y: 40, w: 100, h: 70 }, 0.8, { w: 120, h: 160 })
-  assert.ok(Math.abs(100 / tighter.w - 0.8) < 1e-9, 'face no more than 80% of the width')
-}
+import { keepAround, portraitPalette } from '../src/portrait.ts'
 
 function testKeepAround() {
   const keep = keepAround([{ x: 0.3, y: 0.5 }], 5, 3, 0)
@@ -57,7 +40,7 @@ function testPortraitPalette() {
   assert.ok(two[1]!.L < 0.5, `the yarn is the dark cluster: ${two[1]!.L}`)
 }
 
-for (const t of [testFrameFace, testKeepAround, testPortraitPalette]) {
+for (const t of [testKeepAround, testPortraitPalette]) {
   t()
   console.log(`ok ${t.name}`)
 }

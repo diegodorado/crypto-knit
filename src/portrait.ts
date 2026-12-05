@@ -1,5 +1,5 @@
-// Portraits, the pure parts: framing around a face and a palette weighted toward it. Finding the
-// face is in portrait-detect.ts; the image steps and the cleanup in pipeline.ts.
+// Portraits, the pure parts: a palette weighted toward the face. Finding the face and the person
+// is in portrait-detect.ts; the image steps and the cleanup in pipeline.ts.
 
 import { type Oklab, oklabDistance, rgbToOklab } from './color.ts'
 import { type ImageColors, SLOTS } from './pattern.ts'
@@ -14,30 +14,6 @@ export interface Box {
 export interface Point {
   x: number
   y: number
-}
-
-/**
- * Head and shoulders around a face (a detector's face box runs from about the brows to the chin):
- * the face takes at most ~36% of the height and half the width, its center a bit above the middle
- * so the hair fits. `aspect` is width / height of the result. The box may extend past the image;
- * what's outside becomes background.
- */
-export function frameFace(face: Box, aspect: number, image?: { w: number; h: number }): Box {
-  let h = Math.max(face.h * 2.8, face.w / 0.5 / aspect)
-  const cx = face.x + face.w / 2
-  const cy = face.y + face.h / 2
-  if (image) {
-    // a tight photo: shrink the frame to stay inside it, but keep the face at most 80% of the
-    // width and 55% of the height
-    const fit = Math.min(
-      (2 * Math.min(cx, image.w - cx)) / aspect,
-      cy / 0.42,
-      (image.h - cy) / 0.58
-    )
-    h = Math.max(Math.min(h, fit), face.w / 0.8 / aspect, face.h / 0.55)
-  }
-  const w = h * aspect
-  return { x: cx - w / 2, y: cy - h * 0.42, w, h }
 }
 
 /**
