@@ -58,14 +58,10 @@
 
           <!-- files, machine, canvas size -->
           <div id="toolbar" class="toolbar right">
-            <label for="filepicker" id="filepicker-label" data-tooltip="Load image">
+            <label for="filepicker" id="filepicker-label" data-tooltip="Load image or photo">
               <i class="las la-file-upload"></i>
             </label>
             <input id="filepicker" type="file" accept="image/png, image/jpeg" />
-            <label for="portraitPicker" id="portraitLabel" data-tooltip="Load portrait (photo of a face)">
-              <i class="las la-user-circle"></i>
-            </label>
-            <input id="portraitPicker" type="file" accept="image/png, image/jpeg" />
             <button id="galleryBtn" data-tooltip="Sample pixel art (Pixel Atlas)"><i class="las la-images"></i></button>
             <div id="galleryPane" class="gallery" hidden></div>
             <button id="exportBtn" data-tooltip="Share and download">
@@ -133,23 +129,39 @@
         </div>
       </div>
     </main>
-    <!-- after an import: the image's colors next to the nearest yarns, with a way to add them -->
-    <div id="matchModal" class="modal" hidden>
-      <div class="dialog" role="dialog" aria-labelledby="matchTitle">
-        <h2 id="matchTitle">Yarn colors</h2>
-        <p class="hint">
-          Your catalog doesn't have every color of the image, so the nearest yarns are used.
-          Add a color to the catalog to knit it as it is.
-        </p>
-        <div class="previews">
-          <figure><canvas id="matchExactCanvas"></canvas><figcaption>Best fit: the image's colors</figcaption></figure>
-          <figure><canvas id="matchYarnCanvas"></canvas><figcaption>Best match: your yarns</figcaption></figure>
+    <!-- every import: 1 the image steps, 2 the stitches (colors, yarns, cleanup), both always in view -->
+    <div id="importModal" class="modal" hidden>
+      <div class="dialog import" role="dialog" aria-labelledby="importTitle">
+        <div class="head">
+          <h2 id="importTitle">Import</h2>
+          <div class="actions">
+            <button id="importCancelBtn">Cancel</button>
+            <button id="importDoneBtn" class="primary">Done</button>
+          </div>
         </div>
-        <ul id="matchRows"></ul>
-        <div class="actions">
-          <button id="matchAddAllBtn">Add all to catalog</button>
-          <button id="matchDoneBtn" class="primary">Done</button>
-        </div>
+        <section class="stage">
+          <figure class="preview">
+            <canvas id="stepPreview"></canvas>
+            <figcaption id="previewLabel"></figcaption>
+          </figure>
+          <div class="controls">
+            <h3>1 · Image</h3>
+            <p class="hint">Turn steps on or off and drag them to reorder; the eye shows the image after a step.</p>
+            <ul id="stepList" class="steps"></ul>
+          </div>
+        </section>
+        <section class="stage">
+          <figure class="preview">
+            <canvas id="importPreview"></canvas>
+            <figcaption id="stitchLabel"></figcaption>
+          </figure>
+          <div class="controls">
+            <h3>2 · Stitches</h3>
+            <div id="stitchControls" class="stitchControls"></div>
+            <button id="matchAddAllBtn" class="addAll" title="Add every color to your catalog and knit with them">Add all</button>
+            <ul id="matchRows" class="matches"></ul>
+          </div>
+        </section>
       </div>
     </div>
 

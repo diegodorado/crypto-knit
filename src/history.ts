@@ -35,6 +35,11 @@ export class History<T> {
     return next
   }
 
+  /** Take back the last push (a change that was abandoned): its state, which nothing can redo. */
+  drop(): T | undefined {
+    return this.past.pop()
+  }
+
   clear() {
     this.past = []
     this.future = []

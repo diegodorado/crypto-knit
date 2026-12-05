@@ -8,7 +8,7 @@
     "start": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --experimental-transform-types --no-warnings test/brother-fdd.test.ts && node --experimental-transform-types --no-warnings test/pattern.test.ts && node --experimental-transform-types --no-warnings test/color.test.ts && node --experimental-transform-types --no-warnings test/portrait.test.ts && node --experimental-transform-types --no-warnings test/history.test.ts",
+    "test": "node --experimental-transform-types --no-warnings test/brother-fdd.test.ts && node --experimental-transform-types --no-warnings test/pattern.test.ts && node --experimental-transform-types --no-warnings test/color.test.ts && node --experimental-transform-types --no-warnings test/portrait.test.ts && node --experimental-transform-types --no-warnings test/history.test.ts && node --experimental-transform-types --no-warnings test/pipeline.test.ts",
     "upload": "dotenv -- bash -c 'ncftpput -z -R -v -m -u \"$FTPUSR\" -p \"$FTPPWD\"  ftp.ceiborg.com /public_html/cryptoknit dist/* dist/.htaccess'"
   },
   "devDependencies": {

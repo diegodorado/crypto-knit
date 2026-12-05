@@ -1,7 +1,24 @@
 import knitShader from './knit.frag?raw'
 import { type Hsv, hexToHsv, hsvToHex, rgbToOklab } from './color.ts'
 import { type GalleryImage, loadGallery } from './gallery.ts'
-import { type Box, type Point, despeckle, keepAround, personIsYarn, portraitPalette } from './portrait.ts'
+import { type Box, frameFace, keepAround, personIsYarn, portraitPalette } from './portrait.ts'
+import type { Detection } from './portrait-detect.ts'
+import {
+  type ImageStepId,
+  type Knob,
+  type PipelineSettings,
+  CLEANUP_KNOB,
+  IMAGE_STEP_INFO,
+  PHOTO_DEFAULTS,
+  PIXEL_DEFAULTS,
+  cleanup,
+  downsample,
+  isOn,
+  processImage,
+  validOrder,
+  withStep,
+  workScale,
+} from './pipeline.ts'
 import { History } from './history.ts'
 import './app.sass'
 import { Passap } from './machines/passap.ts'
@@ -39,6 +56,7 @@ import {
   resample,
   toRgba,
   yarnMatches,
+  oklabToHex,
   SAME_COLOR,
 } from './pattern.ts'
 
@@ -311,132 +329,238 @@ const handleCanvasMouseLeave = () => {
 }
 
 /**
- * The last imported image, kept until the first stroke so resizing redraws it at the new size
- * instead of resampling the cells (no detail lost going down and back up).
+ * The last imported image, kept until the first stroke: resizing, cropping and the import
+ * pipeline's knobs redraw it instead of resampling the cells (no detail lost).
  */
 let importedImage: {
   image: HTMLImageElement | HTMLCanvasElement
+  /** The palette from the last pipeline run; kept when only the size or crop changes. */
   colors: ImageColors
+  /** Percent per edge, of the image or of the frame around the face. */
   crop: Crop
   pixelated: boolean
-  /** A prepared portrait: knitting cleanup after each redraw, keeping the eyes and mouth. */
-  portrait?: { features: Point[]; mask: HTMLCanvasElement; face: Box }
+  settings: PipelineSettings
+  /** Face and person, found once Find face or Background is turned on. */
+  detection: Detection | null
+  /** Why there is no detection: still loading, or what went wrong. */
+  detectionNote?: string
 } | null = null
 
+const imageSize = (image: HTMLImageElement | HTMLCanvasElement) =>
+  image instanceof HTMLImageElement ? [image.naturalWidth, image.naturalHeight] : [image.width, image.height]
+
 /**
- * The image, cropped (percent per edge), scaled to w x h, as RGBA. Pixel art scales with nearest
- * neighbor so its pixels stay crisp; anything else is smoothed.
+ * Draw the part `rect` (in image pixels) of an image-sized source onto a w x h canvas, as RGBA.
+ * `source` covers the whole image at its own resolution (the photo, or the person mask). What
+ * falls outside the image is `fill` (or transparent). Pixel art scales with nearest neighbor.
  */
-const rasterize = (
-  image: HTMLImageElement | HTMLCanvasElement,
+const rasterizeRect = (
+  source: HTMLImageElement | HTMLCanvasElement,
+  imageW: number,
+  imageH: number,
+  rect: Box,
   w: number,
   h: number,
-  crop: Crop = NO_CROP,
-  pixelated = false
+  pixelated: boolean,
+  fill: string | null
 ) => {
   const tmp = document.createElement('canvas')
   tmp.width = w
   tmp.height = h
   const tmpCtx = getContext(tmp)
+  if (fill) {
+    tmpCtx.fillStyle = fill
+    tmpCtx.fillRect(0, 0, w, h)
+  }
   tmpCtx.imageSmoothingEnabled = !pixelated
   tmpCtx.imageSmoothingQuality = 'high'
-  const iw = image instanceof HTMLImageElement ? image.naturalWidth : image.width
-  const ih = image instanceof HTMLImageElement ? image.naturalHeight : image.height
-  const sx = (iw * crop.left) / 100
-  const sy = (ih * crop.top) / 100
-  const sw = (iw * (100 - crop.left - crop.right)) / 100
-  const sh = (ih * (100 - crop.top - crop.bottom)) / 100
-  tmpCtx.drawImage(image, sx, sy, sw, sh, 0, 0, w, h)
+  const [sw, sh] = imageSize(source)
+  const kx = w / rect.w
+  const ky = h / rect.h
+  tmpCtx.drawImage(source, 0, 0, sw, sh, -rect.x * kx, -rect.y * ky, imageW * kx, imageH * ky)
   return tmpCtx.getImageData(0, 0, w, h).data
 }
 
-/** Load an image and make it the pattern: scaled to the current size, reduced to slots. */
+type Held = NonNullable<typeof importedImage>
+
+/** A 0..1 mask as the alpha channel of an RGBA image (so it can be averaged down like one). */
+const maskToRgba = (mask: Float32Array) => {
+  const out = new Uint8ClampedArray(mask.length * 4)
+  mask.forEach((a, i) => (out[i * 4 + 3] = a * 255))
+  return out
+}
+
+/** The part of the image the pattern shows: the frame around the face (if on), then the crop. */
+const sourceRect = (held: Held, w: number, h: number): Box => {
+  const [iw, ih] = imageSize(held.image)
+  let r: Box = { x: 0, y: 0, w: iw, h: ih }
+  const face = held.settings.face ? held.detection?.face : null
+  if (face) {
+    const f = frameFace(face, w / (h * aspect), { w: iw, h: ih })
+    // the frame size knob grows or shrinks it around the face, which frameFace puts 42% down
+    const k = held.settings.frame
+    const cx = f.x + f.w / 2
+    const cy = f.y + f.h * 0.42
+    r = { x: cx - (f.w * k) / 2, y: cy - f.h * k * 0.42, w: f.w * k, h: f.h * k }
+  }
+  const c = held.crop
+  return {
+    x: r.x + (r.w * c.left) / 100,
+    y: r.y + (r.h * c.top) / 100,
+    w: (r.w * (100 - c.left - c.right)) / 100,
+    h: (r.h * (100 - c.top - c.bottom)) / 100,
+  }
+}
+
+/** The pipeline's image at work resolution, after `stopAfter` (or all image steps). */
+const pipelineImage = (held: Held, w: number, h: number, stopAfter?: ImageStepId | 'face') => {
+  const k = held.pixelated ? 1 : workScale(w, h)
+  const W = w * k
+  const H = h * k
+  const [iw, ih] = imageSize(held.image)
+  const rect = sourceRect(held, w, h)
+  const raw = rasterizeRect(held.image, iw, ih, rect, W, H, held.pixelated, '#ffffff')
+  const det = held.detection
+  const mask =
+    det && isOn(held.settings, 'background')
+      ? (() => {
+          const m = rasterizeRect(det.mask, iw, ih, rect, W, H, false, null)
+          return Float32Array.from({ length: W * H }, (_, i) => m[i * 4 + 3] / 255)
+        })()
+      : null
+  const rgba = stopAfter === 'face' ? raw : processImage(raw, W, H, k, held.settings, mask, stopAfter)
+  return { rgba, W, H, k, mask, rect }
+}
+
+/**
+ * Run the pipeline at w x h: the image steps, down to one pixel per stitch, the colors (a new
+ * palette if `repalette`, else the held one) and the cleanup. Returns the cells before and after
+ * the cleanup.
+ */
+const pipelineCells = (held: Held, w: number, h: number, repalette: boolean) => {
+  const s = held.settings
+  const { rgba, W, H, k, mask, rect } = pipelineImage(held, w, h)
+  const small = k === 1 ? rgba : downsample(rgba, W, H, k)
+  const alpha = mask ? downsample(maskToRgba(mask), W, H, k) : null
+  // face and features in 0..1 of the pattern
+  const [iw, ih] = imageSize(held.image)
+  const det = held.detection
+  const toUnit = (x: number, y: number) => ({ x: (x - rect.x) / rect.w, y: (y - rect.y) / rect.h })
+  const features = det?.face ? det.features.map((p) => toUnit(p.x * iw, p.y * ih)) : []
+  if (repalette || !held.colors.length) {
+    if (alpha && det) {
+      // the person's colors, face pixels counting double, with white for the background
+      const face = det.face ? { ...toUnit(det.face.x, det.face.y), w: det.face.w / rect.w, h: det.face.h / rect.h } : null
+      const weight = Float32Array.from({ length: w * h }, (_, i) => {
+        const x = (i % w) / w
+        const y = Math.floor(i / w) / h
+        const inFace = face && x >= face.x && x < face.x + face.w && y >= face.y && y < face.y + face.h
+        return (alpha[i * 4 + 3] / 255) * (inFace ? 2 : 1)
+      })
+      held.colors = portraitPalette(small, weight, rgbToOklab(255, 255, 255), colors)
+    } else {
+      held.colors = indexImage(small, w, h, catalog, colors).imageColors
+    }
+  }
+  const person =
+    alpha && personIsYarn(colors) ? Uint8Array.from({ length: w * h }, (_, i) => +(alpha[i * 4 + 3] >= 128)) : undefined
+  const raw = cellsFromImage(small, held.colors, person)
+  const keep = features.length ? keepAround(features, w, h) : undefined
+  return { raw, cells: cleanup(raw, w, h, s.cleanup, keep) }
+}
+
+/**
+ * The yarns for the held palette: the nearest catalog yarns, or the picture's own colors (each
+ * slot its exact color, spare slots keeping catalog yarns so all stay different).
+ */
+const yarnsFor = (held: Held) => {
+  let out = threadsForColors(held.colors, catalog)
+  if (held.settings.yarns === 'picture')
+    held.colors.forEach((c, slot) => {
+      if (c && slot < colors) out = pickThread(out, slot, oklabToHex(c))
+    })
+  return out
+}
+
+/** Redraw the pattern from the held image; a new palette (and yarns) if `repalette`. */
+const rerunPipeline = (repalette: boolean) => {
+  const held = importedImage
+  if (!held) return
+  cells = pipelineCells(held, width, height, repalette).cells
+  if (repalette) threads = yarnsFor(held)
+  updatePatternInfo()
+  updateSelectedColor()
+  render()
+  saveState()
+  if (!importModal.hidden) renderImportPreview()
+}
+
+// pipeline settings: the last used, one set for photos and one for pixel art
+const settingsKey = (pixelated: boolean) => (pixelated ? 'pipeline-pixel' : 'pipeline-photo')
+
+const loadSettings = (pixelated: boolean): PipelineSettings => {
+  const defaults = pixelated ? PIXEL_DEFAULTS : PHOTO_DEFAULTS
+  try {
+    const saved = JSON.parse(localStorage.getItem(settingsKey(pixelated)) ?? 'null')
+    if (saved && typeof saved === 'object') {
+      const out = { ...defaults }
+      for (const key of Object.keys(defaults) as (keyof PipelineSettings)[])
+        if (typeof saved[key] === typeof defaults[key] && !Array.isArray(defaults[key]))
+          (out as Record<string, unknown>)[key] = saved[key]
+      out.order = validOrder(saved.order)
+      if (Array.isArray(saved.off)) out.off = defaults.order.filter((id) => saved.off.includes(id))
+      if (out.yarns !== 'picture') out.yarns = 'catalog'
+      return out
+    }
+  } catch {
+    // ignore a broken entry
+  }
+  return { ...defaults }
+}
+
+const saveSettings = (held: Held) => localStorage.setItem(settingsKey(held.pixelated), JSON.stringify(held.settings))
+
+/** Find face and Background need the face and person detection. */
+const needsDetection = (s: PipelineSettings) => s.face || isOn(s, 'background')
+
+/** Find the face and the person once, when a step needs them; then redraw. */
+const ensureDetection = async () => {
+  const held = importedImage
+  if (!held || held.detection || held.detectionNote === 'loading' || !needsDetection(held.settings)) return
+  held.detectionNote = 'loading'
+  updateImportControls()
+  setStatus('Finding the face and the person… (the first time downloads ~15 MB)')
+  try {
+    const { detect } = await import('./portrait-detect.ts')
+    const detection = await detect(held.image)
+    held.detection = detection
+    held.detectionNote = detection.face ? undefined : 'no face found'
+    setStatus(detection.face ? 'Face found' : 'No face found in the image', detection.face ? 'info' : 'warn')
+  } catch (e) {
+    held.detectionNote = 'could not load the models'
+    setStatus(`Face detection: ${(e as Error).message}`, 'error')
+  }
+  if (importedImage === held) {
+    updateImportControls()
+    rerunPipeline(true)
+  }
+}
+
+/** Load an image and make it the pattern through the import pipeline, then open its dialog. */
 const importImage = (src: string, name: string, done?: () => void, pixelated = false) => {
   const img = new Image()
   // gallery images come from another origin: ask for CORS so the pixels can be read
   img.crossOrigin = 'anonymous'
   img.onload = () => {
     checkpoint()
-    const imported = indexImage(rasterize(img, width, height, NO_CROP, pixelated), width, height, catalog, colors)
-    cells = imported.cells
-    threads = imported.threads
-    importedImage = { image: img, colors: imported.imageColors, crop: { ...NO_CROP }, pixelated }
-    updatePatternInfo()
-    updateSelectedColor()
-    render()
-    saveState()
+    importedImage = { image: img, colors: [], crop: { ...NO_CROP }, pixelated, settings: loadSettings(pixelated), detection: null }
+    rerunPipeline(true)
     done?.()
-    showYarnMatch()
+    openImportDialog()
+    ensureDetection()
   }
   img.onerror = () => setStatus(`Could not load ${name}`, 'error')
   img.src = src
-}
-
-/** Eye/nose/mouth points moved into pattern coordinates through a crop (percent per edge). */
-const featuresIn = (features: Point[], crop: Crop) =>
-  features.map((p) => ({
-    x: (p.x - crop.left / 100) / (1 - (crop.left + crop.right) / 100),
-    y: (p.y - crop.top / 100) / (1 - (crop.top + crop.bottom) / 100),
-  }))
-
-/** A held portrait's cells at w x h: nearest palette color, then lone stitches cleaned up. */
-const portraitCells = (w: number, h: number) => {
-  const held = importedImage!
-  const portrait = held.portrait!
-  const alpha = rasterize(portrait.mask, w, h, held.crop)
-  const person = personIsYarn(colors)
-    ? Uint8Array.from({ length: w * h }, (_, i) => +(alpha[i * 4 + 3] >= 128))
-    : undefined
-  const cells = cellsFromImage(rasterize(held.image, w, h, held.crop), held.colors, person)
-  return despeckle(cells, w, h, keepAround(featuresIn(portrait.features, held.crop), w, h))
-}
-
-/** Palette for a prepared portrait at the pattern size, `colors` long; face pixels count double. */
-const portraitColors = (image: HTMLCanvasElement, mask: HTMLCanvasElement, face: Box) => {
-  const rgba = rasterize(image, width, height)
-  const alpha = rasterize(mask, width, height)
-  const weight = Float32Array.from({ length: width * height }, (_, i) => {
-    const x = (i % width) / width
-    const y = Math.floor(i / width) / height
-    const inFace = x >= face.x && x < face.x + face.w && y >= face.y && y < face.y + face.h
-    return (alpha[i * 4 + 3] / 255) * (inFace ? 2 : 1)
-  })
-  return portraitPalette(rgba, weight, rgbToOklab(255, 255, 255), colors)
-}
-
-const portraitPicker = $<HTMLInputElement>('portraitPicker')
-
-/** Photo of a face: cut out, framed, sharpened, 4 colors chosen for the face, cleaned up. */
-const handlePortraitChange = () => {
-  const [file] = portraitPicker.files ?? []
-  portraitPicker.value = ''
-  if (!file) return
-  const url = URL.createObjectURL(file)
-  const img = new Image()
-  img.onload = async () => {
-    URL.revokeObjectURL(url)
-    setStatus('Finding the face… (the first time downloads ~15 MB)')
-    try {
-      const { preparePortrait } = await import('./portrait-detect.ts')
-      const prepared = await preparePortrait(img, width / (height * aspect))
-      const { image, mask, face, features } = prepared
-      checkpoint()
-      const palette = portraitColors(image, mask, face)
-      importedImage = { image, colors: palette, crop: { ...NO_CROP }, pixelated: false, portrait: { features, mask, face } }
-      cells = portraitCells(width, height)
-      threads = threadsForColors(palette, catalog)
-      updatePatternInfo()
-      updateSelectedColor()
-      render()
-      saveState()
-      setStatus(`Portrait from ${file.name}`)
-      showYarnMatch()
-    } catch (e) {
-      setStatus(`Portrait: ${(e as Error).message}`, 'error')
-    }
-  }
-  img.onerror = () => setStatus(`Could not load ${file.name}`, 'error')
-  img.src = url
 }
 
 const handleFileChange = () => {
@@ -499,13 +623,8 @@ const setAspect = (a: number) => {
 
 /** Resize to w x h, resampling `from` (by default the current pattern). */
 const setCanvasSize = (w: number, h: number, from: Omit<Sized, 'aspect'> = { cells, width, height }) => {
-  cells = importedImage?.portrait
-    ? portraitCells(w, h)
-    : importedImage
-    ? cellsFromImage(
-        rasterize(importedImage.image, w, h, importedImage.crop, importedImage.pixelated),
-        importedImage.colors
-      )
+  cells = importedImage
+    ? pipelineCells(importedImage, w, h, false).cells
     : resample(from.cells, from.width, from.height, w, h)
   width = w
   height = h
@@ -540,7 +659,10 @@ const undoHistory = new History<Snapshot>()
 let strokeBefore: Snapshot | null = null
 
 /** A copy of the held image record: crop and colors are changed in place while it's held. */
-const copyHeld = (h: typeof importedImage) => (h ? { ...h, crop: { ...h.crop }, colors: [...h.colors] } : null)
+const copyHeld = (h: typeof importedImage) =>
+  h
+    ? { ...h, crop: { ...h.crop }, colors: [...h.colors], settings: { ...h.settings, order: [...h.settings.order], off: [...h.settings.off] } }
+    : null
 
 const snapshot = (): Snapshot => ({
   width,
@@ -570,16 +692,12 @@ const restore = (s: Snapshot) => {
   updateSelectedColor()
   render()
   saveState()
-  // the yarn dialog follows the held image, and closes once there is none
-  if (!matchModal.hidden) {
-    if (importedImage) renderYarnMatch()
-    else closeYarnMatch()
-  }
 }
 
 /** Undo (or redo); not while resizing or in the middle of a stroke. */
 const stepHistory = (redo: boolean) => {
-  if (sizeStart || mouseDown || !clearModal.hidden) return
+  // not inside a dialog: the import dialog has its own Cancel
+  if (sizeStart || mouseDown || !clearModal.hidden || !importModal.hidden) return
   closeThreadPicker()
   const s = redo ? undoHistory.redo(snapshot()) : undoHistory.undo(snapshot())
   if (s) restore(s)
@@ -947,88 +1065,270 @@ const toggleColorsMenu = (open = colorsMenu.hidden) => {
 }
 
 /**
- * Knit with n colors. A held image is quantized again to n colors (its slots and yarns are chosen
- * anew); drawn stitches of a dropped slot take the kept yarn nearest to theirs.
+ * Knit with n colors. A held image goes through the pipeline again with a new palette (in the
+ * import dialog, which opens if it isn't); drawn stitches of a dropped slot take the kept yarn
+ * nearest to theirs.
  */
 const setColors = (n: number) => {
   if (n === colors) return
   closeThreadPicker()
-  checkpoint()
+  const inDialog = !importModal.hidden
+  // inside the dialog it's part of the import; its Cancel takes it back
+  if (!inDialog) checkpoint()
   colors = n
-  const held = importedImage
-  if (held?.portrait) {
-    held.colors = portraitColors(held.image as HTMLCanvasElement, held.portrait.mask, held.portrait.face)
-    cells = portraitCells(width, height)
-    threads = threadsForColors(held.colors, catalog)
-  } else if (held) {
-    const imported = indexImage(rasterize(held.image, width, height, held.crop, held.pixelated), width, height, catalog, n)
-    held.colors = imported.imageColors
-    cells = imported.cells
-    threads = imported.threads
-  } else {
-    cells = reduceColors(cells, threads, n)
-  }
   paletteIndex = Math.min(paletteIndex, n - 1)
   updateColorsUI()
-  updateSelectedColor()
-  render()
-  saveState()
-  if (held) showYarnMatch()
+  if (importedImage) {
+    rerunPipeline(true)
+    if (inDialog) updateStitchControls()
+    else openImportDialog()
+  } else {
+    cells = reduceColors(cells, threads, n)
+    updateSelectedColor()
+    render()
+    saveState()
+  }
 }
 
-// --- yarn match: after an import, the image's own colors next to the yarns picked for them
+// --- import dialog, both stages always in view. 1, Image: the image steps (Find face first, the
+// others can be turned off and reordered), each with a knob and an eye, beside the image before
+// the colors. 2, Stitches: how many colors, yarns from the picture or the catalog, the cleanup,
+// beside the final stitches. Opened by every import; everything in it is one undo step, which
+// Cancel takes back.
 
-const matchModal = $('matchModal')
+const importModal = $('importModal')
+const importPreview = $<HTMLCanvasElement>('importPreview')
+const stepPreview = $<HTMLCanvasElement>('stepPreview')
+const previewLabel = $('previewLabel')
+const stitchLabel = $('stitchLabel')
+const stepList = $('stepList')
+const stitchControls = $('stitchControls')
 const matchRows = $('matchRows')
-const matchExactCanvas = $<HTMLCanvasElement>('matchExactCanvas')
-const matchYarnCanvas = $<HTMLCanvasElement>('matchYarnCanvas')
 const matchAddAllBtn = $<HTMLButtonElement>('matchAddAllBtn')
+
+/** The image step whose output the stage 1 preview shows; null for all of them. */
+let previewStep: ImageStepId | 'face' | null = null
 
 const currentMatches = () => (importedImage ? yarnMatches(importedImage.colors, threads, colors) : [])
 
-/** Paint the pattern with the given colors per slot onto a preview canvas. */
-const paintPreview = (target: HTMLCanvasElement, slotColors: string[]) => {
-  target.width = width
-  target.height = height
-  // fit a box of the figure's width and a third of the window's height, keeping the stitch ratio
-  const ratio = width / (height * aspect)
-  const w = Math.min(250, (window.innerHeight * 0.34) * ratio)
-  target.style.width = `${w}px`
-  target.style.height = `${w / ratio}px`
+const formatKnob = (value: number, step: number) => (step >= 1 ? `${value}` : value.toFixed(2))
+
+const knobInput = (k: Knob) =>
+  `<input type="range" data-knob="${k.key}" min="${k.min}" max="${k.max}" step="${k.step}" /><span class="value"></span>`
+
+/**
+ * Paint a preview, fitting half the window's height (the two stages are stacked) and keeping the
+ * pattern's shape on screen.
+ */
+const paintPreview = (target: HTMLCanvasElement, rgba: ArrayLike<number>, w: number, h: number) => {
+  target.width = w
+  target.height = h
   const context = getContext(target)
-  const image = context.createImageData(width, height)
-  toRgba(cells, slotColors, image.data)
+  const image = context.createImageData(w, h)
+  image.data.set(rgba)
   context.putImageData(image, 0, 0)
+  const ratio = width / (height * aspect)
+  const boxH = Math.max(200, (window.innerHeight - 200) / 2)
+  const cssW = Math.min(380, boxH * ratio)
+  target.style.width = `${cssW}px`
+  target.style.height = `${cssW / ratio}px`
 }
 
-const renderYarnMatch = () => {
+/** Both previews: the image after the previewed step (or all of them), and the final stitches. */
+const renderImportPreview = () => {
+  const held = importedImage
+  if (!held) return
+  const { rgba, W, H } = pipelineImage(held, width, height, previewStep ?? undefined)
+  paintPreview(stepPreview, rgba, W, H)
+  previewLabel.innerText = previewStep ? `After “${IMAGE_STEP_INFO[previewStep].label}”` : 'After all the steps that are on'
+  for (const li of stepList.children as HTMLCollectionOf<HTMLElement>)
+    li.classList.toggle('previewing', li.dataset.step === previewStep)
+  paintPreview(importPreview, toRgba(cells, threads), width, height)
+  stitchLabel.innerText = `${width} × ${height} stitches, ${colors} colors`
+  renderMatchRows()
+}
+
+const renderMatchRows = () => {
+  const held = importedImage
+  if (!held) return
+  const fromPicture = held.settings.yarns === 'picture'
   const matches = currentMatches()
-  paintPreview(matchExactCanvas, threads.map((t, slot) => matches[slot]?.exact ?? t))
-  paintPreview(matchYarnCanvas, threads)
   const swatch = (c: string) => `<span class="swatch" style="background-color:${c}"></span>`
   matchRows.innerHTML = matches
     .map(({ slot, exact, yarn, distance }) => {
-      if (!exact)
-        return `<li><span class="slot">${slot + 1}</span>${swatch(yarn)}<code>${yarn}</code><span class="note">transparent in the image</span></li>`
+      const head = `<span class="slot">${slot + 1}</span>`
+      if (!exact) return `<li>${head}${swatch(yarn)}<code>${yarn}</code><span class="note">transparent in the image</span></li>`
+      if (fromPicture)
+        return `<li>${head}${swatch(yarn)}<code>${yarn}</code><span class="note">${
+          catalog.includes(yarn) ? 'in your catalog' : 'added to your catalog on Done'
+        }</span></li>`
       const same = distance < SAME_COLOR
       const inCatalog = catalog.includes(exact)
-      return `<li><span class="slot">${slot + 1}</span>${swatch(exact)}<code>${exact}</code><span class="arrow">→</span>${swatch(yarn)}<code>${yarn}</code><span class="note">${
+      return `<li>${head}${swatch(exact)}<code>${exact}</code><span class="arrow">→</span>${swatch(yarn)}<code>${yarn}</code><span class="note">${
         same ? 'same color' : `ΔE ${Math.round(distance * 100)}`
       }</span><button data-slot="${slot}" ${same ? 'disabled' : ''}>${inCatalog ? 'Use' : 'Add'}</button></li>`
     })
     .join('')
+  matchAddAllBtn.hidden = fromPicture
   matchAddAllBtn.disabled = !matches.some((m) => m.exact && m.distance >= SAME_COLOR)
 }
 
-/** Shown only when some yarn is not the image color itself. */
-const showYarnMatch = () => {
-  if (!currentMatches().some((m) => m.exact && m.distance >= SAME_COLOR)) return
-  renderYarnMatch()
-  matchModal.hidden = false
+/** Stage 1 rows: Find face, then the image steps in their order, each with a drag handle. */
+const buildStepList = () => {
+  const held = importedImage!
+  const row = (id: ImageStepId | 'face') => {
+    const info = IMAGE_STEP_INFO[id]
+    const handle = id === 'face' ? '<span class="handle fixed"></span>' : '<span class="handle" title="Drag to reorder"><i class="las la-grip-lines"></i></span>'
+    return `<li data-step="${id}" title="${info.hint}">${handle}<button class="eye" data-eye="${id}" title="Preview after this step"><i class="las la-eye"></i></button><label class="name"><input type="checkbox" data-toggle="${id}" /> ${info.label}</label><span class="control">${knobInput(info.knob)}</span><span class="note"></span></li>`
+  }
+  stepList.innerHTML = ['face' as const, ...validOrder(held.settings.order)].map(row).join('')
+  updateStepList()
 }
 
-const closeYarnMatch = () => {
-  matchModal.hidden = true
+/** Stage 2 controls: colors, where the yarns come from, cleanup. */
+const buildStitchControls = () => {
+  stitchControls.innerHTML = `
+    <div class="field"><span class="name">Colors</span><span class="choices">${[2, 3, 4]
+      .map((n) => `<button data-colors="${n}">${n}</button>`)
+      .join('')}</span></div>
+    <div class="field"><span class="name">Yarns</span><span class="choices">
+      <button data-yarns="picture" title="Each color exactly as in the picture">from the picture</button>
+      <button data-yarns="catalog" title="The nearest yarn in your catalog for each color">from your catalog</button>
+    </span><span class="addAllSlot"></span></div>
+    <div class="field" title="Patches smaller than this many stitches take the color around them"><span class="name">Cleanup</span><span class="control">${knobInput(CLEANUP_KNOB)}</span></div>`
+  stitchControls.querySelector('.addAllSlot')!.append(matchAddAllBtn)
+  updateStitchControls()
+}
+
+const updateKnob = (root: HTMLElement, k: Knob, settings: PipelineSettings, on = true) => {
+  const input = root.querySelector<HTMLInputElement>(`[data-knob="${k.key}"]`)
+  if (!input) return
+  const value = settings[k.key] as number
+  input.value = `${value}`
+  input.disabled = !on
+  ;(input.nextElementSibling as HTMLElement).innerText = formatKnob(value, k.step)
+}
+
+/** Stage 1 rows from the held settings: switches, knobs, values, notes. */
+const updateStepList = () => {
+  const held = importedImage
+  if (!held) return
+  for (const li of stepList.children as HTMLCollectionOf<HTMLElement>) {
+    const id = li.dataset.step as ImageStepId | 'face'
+    const on = id === 'face' ? held.settings.face : isOn(held.settings, id)
+    li.querySelector<HTMLInputElement>('[data-toggle]')!.checked = on
+    updateKnob(li, IMAGE_STEP_INFO[id].knob, held.settings, on)
+    const detecting = (id === 'face' || id === 'background') && on && held.detectionNote
+    li.querySelector<HTMLElement>('.note')!.innerText = detecting
+      ? held.detectionNote === 'loading'
+        ? 'loading…'
+        : held.detectionNote!
+      : ''
+    li.classList.toggle('off', !on)
+  }
+}
+
+const updateStitchControls = () => {
+  const held = importedImage
+  if (!held) return
+  for (const b of stitchControls.querySelectorAll<HTMLElement>('[data-colors]'))
+    b.classList.toggle('selected', Number(b.dataset.colors) === colors)
+  for (const b of stitchControls.querySelectorAll<HTMLElement>('[data-yarns]'))
+    b.classList.toggle('selected', b.dataset.yarns === held.settings.yarns)
+  updateKnob(stitchControls, CLEANUP_KNOB, held.settings)
+}
+
+const updateImportControls = () => {
+  updateStepList()
+  updateStitchControls()
+}
+
+const openImportDialog = () => {
+  previewStep = null
+  closeThreadPicker()
+  importModal.hidden = false
+  buildStepList()
+  buildStitchControls()
+  renderImportPreview()
+}
+
+const closeImportDialog = () => {
+  importModal.hidden = true
+}
+
+/** Done: yarns taken from the picture join the catalog. */
+const finishImport = () => {
+  if (importedImage?.settings.yarns === 'picture') threads.slice(0, colors).forEach(addYarn)
+  closeImportDialog()
+}
+
+/** Take back the import (or the change that opened the dialog). */
+const cancelImport = () => {
+  closeImportDialog()
+  const before = undoHistory.drop()
+  if (before) restore(before)
+  updateHistoryUI()
+  setStatus('Import cancelled')
+}
+
+let rerunFrame = 0
+
+/** A knob moved: redraw on the next frame (a dragged slider fires faster than that). */
+const scheduleRerun = () => {
+  cancelAnimationFrame(rerunFrame)
+  rerunFrame = requestAnimationFrame(() => rerunPipeline(true))
+}
+
+/** A setting changed in the dialog: keep it for next time and redraw. */
+const changeSettings = (settings: PipelineSettings, now = false) => {
+  const held = importedImage
+  if (!held) return
+  held.settings = settings
+  saveSettings(held)
+  updateImportControls()
+  if (now) rerunPipeline(true)
+  else scheduleRerun()
+  ensureDetection()
+}
+
+/**
+ * Drag a step row by its handle to reorder the image steps; Find face stays first. Listens on the
+ * window: moving the row in the page would drop a pointer capture on its handle.
+ */
+const setupStepDrag = () => {
+  stepList.addEventListener('pointerdown', (e) => {
+    const handle = (e.target as HTMLElement).closest<HTMLElement>('.handle:not(.fixed)')
+    const li = handle?.closest<HTMLElement>('li')
+    if (!handle || !li || e.button !== 0) return
+    e.preventDefault()
+    li.classList.add('dragging')
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return
+      const rows = [...stepList.querySelectorAll<HTMLElement>('li:not([data-step="face"])')].filter((r) => r !== li)
+      // the first row whose middle is below the pointer: the dragged row goes before it
+      const next = rows.find((r) => {
+        const b = r.getBoundingClientRect()
+        return ev.clientY < b.top + b.height / 2
+      })
+      if (next ? li.nextElementSibling !== next : stepList.lastElementChild !== li)
+        next ? next.before(li) : stepList.append(li)
+    }
+    const end = (ev: PointerEvent) => {
+      if (ev.pointerId !== e.pointerId) return
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', end)
+      window.removeEventListener('pointercancel', end)
+      li.classList.remove('dragging')
+      const order = [...stepList.children]
+        .map((r) => (r as HTMLElement).dataset.step)
+        .filter((id): id is ImageStepId => id !== 'face')
+      if (importedImage && order.join() !== importedImage.settings.order.join())
+        changeSettings({ ...importedImage.settings, order }, true)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', end)
+    window.addEventListener('pointercancel', end)
+  })
 }
 
 /** Add the slot's image color to the catalog (unless it's there) and knit the slot with it. */
@@ -1040,7 +1340,7 @@ const useExactColor = (slot: number) => {
 }
 
 const afterMatchChange = () => {
-  renderYarnMatch()
+  renderImportPreview()
   updateSelectedColor()
   render()
   saveState()
@@ -1359,24 +1659,48 @@ const init = () => {
     toggleColorsMenu(false)
   })
   updateColorsUI()
-  matchModal.addEventListener('click', (e) => {
-    e.stopPropagation()
-    // a click on the dimmed backdrop closes it
-    if (e.target === matchModal) closeYarnMatch()
+  importModal.addEventListener('click', (e) => e.stopPropagation())
+  // knobs, in both stages
+  importModal.addEventListener('input', (e) => {
+    const input = e.target as HTMLInputElement
+    const key = input.dataset.knob as keyof PipelineSettings | undefined
+    if (key && importedImage) changeSettings({ ...importedImage.settings, [key]: Number(input.value) })
+  })
+  stepList.addEventListener('change', (e) => {
+    const input = e.target as HTMLInputElement
+    const id = input.dataset.toggle as ImageStepId | 'face' | undefined
+    if (!id || !importedImage) return
+    const s = importedImage.settings
+    changeSettings(id === 'face' ? { ...s, face: input.checked } : withStep(s, id, input.checked), true)
+  })
+  stepList.addEventListener('click', (e) => {
+    const eye = (e.target as HTMLElement).closest<HTMLElement>('[data-eye]')
+    if (!eye) return
+    const id = eye.dataset.eye as ImageStepId | 'face'
+    previewStep = previewStep === id ? null : id
+    renderImportPreview()
+  })
+  setupStepDrag()
+  stitchControls.addEventListener('click', (e) => {
+    const target = e.target as HTMLElement
+    const count = target.closest<HTMLElement>('[data-colors]')
+    if (count) setColors(Number(count.dataset.colors))
+    const yarns = target.closest<HTMLElement>('[data-yarns]')?.dataset.yarns as 'picture' | 'catalog' | undefined
+    if (yarns && importedImage && yarns !== importedImage.settings.yarns)
+      changeSettings({ ...importedImage.settings, yarns }, true)
   })
   matchRows.addEventListener('click', (e) => {
     const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-slot]')
     if (!b || b.disabled) return
-    checkpoint()
     useExactColor(Number(b.dataset.slot))
     afterMatchChange()
   })
   matchAddAllBtn.addEventListener('click', () => {
-    checkpoint()
     for (let slot = 0; slot < colors; slot++) useExactColor(slot)
     afterMatchChange()
   })
-  $('matchDoneBtn').addEventListener('click', closeYarnMatch)
+  $('importDoneBtn').addEventListener('click', finishImport)
+  $('importCancelBtn').addEventListener('click', cancelImport)
   // a stroke ends wherever the button is released
   window.addEventListener('mouseup', handleCanvasMouseUp)
   updateToolUI()
@@ -1396,8 +1720,8 @@ const init = () => {
       closeClearPrompt()
       return
     }
-    if (!matchModal.hidden) {
-      closeYarnMatch()
+    if (!importModal.hidden) {
+      cancelImport()
       return
     }
     toggleMachineMenu(false)
@@ -1433,7 +1757,6 @@ const init = () => {
   canvas.addEventListener('mouseleave', handleCanvasMouseLeave, false)
 
   filepicker.addEventListener('change', handleFileChange)
-  portraitPicker.addEventListener('change', handlePortraitChange)
   serialBtn.addEventListener('click', onSerialClick)
   paletteBtns.forEach(setupPaletteButton)
 
@@ -1547,7 +1870,7 @@ const init = () => {
         stepHistory(e.code === 'KeyY' || e.shiftKey)
         return
       }
-      if (!matchModal.hidden || !clearModal.hidden) return
+      if (!importModal.hidden || !clearModal.hidden) return
       const digit = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code)
       if (digit !== -1 && digit < colors) changePaletteIndex(digit)
       else if (e.code === 'KeyP') setTool('pencil')

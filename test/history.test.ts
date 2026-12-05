@@ -22,6 +22,10 @@ function testHistory() {
   // only `limit` steps back
   for (const s of ['w', 'x', 'y', 'z']) h.push(s)
   assert.deepEqual([h.undo('now'), h.undo('z'), h.undo('y'), h.undo('x')], ['z', 'y', 'x', undefined])
+  // an abandoned change: its state comes back, with nothing to redo
+  h.push('before import')
+  assert.equal(h.drop(), 'before import')
+  assert.ok(!h.canRedo)
   h.clear()
   assert.ok(!h.canUndo && !h.canRedo)
 }

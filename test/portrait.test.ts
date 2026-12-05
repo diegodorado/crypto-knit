@@ -1,7 +1,7 @@
 // Run: yarn test
 import assert from 'node:assert/strict'
 import { rgbToOklab } from '../src/color.ts'
-import { despeckle, enhance, frameFace, keepAround, portraitPalette } from '../src/portrait.ts'
+import { frameFace, keepAround, portraitPalette } from '../src/portrait.ts'
 
 function testFrameFace() {
   const f = frameFace({ x: 100, y: 100, w: 40, h: 50 }, 0.8)
@@ -20,14 +20,10 @@ function testFrameFace() {
   assert.ok(Math.abs(100 / tighter.w - 0.8) < 1e-9, 'face no more than 80% of the width')
 }
 
-function testDespeckle() {
-  // 5x3: a lone 2 in a field of 1 goes; a pair of 3 stays
-  const cells = Uint8Array.from([1, 1, 1, 1, 1, 1, 2, 1, 3, 3, 1, 1, 1, 1, 1])
-  assert.deepEqual([...despeckle(cells, 5, 3)], [1, 1, 1, 1, 1, 1, 1, 1, 3, 3, 1, 1, 1, 1, 1])
-  // unless it's kept
+function testKeepAround() {
   const keep = keepAround([{ x: 0.3, y: 0.5 }], 5, 3, 0)
-  assert.equal(keep[6], 1)
-  assert.equal(despeckle(cells, 5, 3, keep)[6], 2)
+  assert.deepEqual([...keep], [0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0])
+  assert.equal(keepAround([{ x: 0.5, y: 0.5 }], 5, 5, 1).reduce((a, b) => a + b), 9)
 }
 
 function testPortraitPalette() {
@@ -61,19 +57,7 @@ function testPortraitPalette() {
   assert.ok(two[1]!.L < 0.5, `the yarn is the dark cluster: ${two[1]!.L}`)
 }
 
-function testEnhance() {
-  // a soft dark dot on the person gets darker; the background is untouched
-  const w = 9, h = 9
-  const rgba = new Uint8ClampedArray(w * h * 4).fill(200)
-  const weight = new Float32Array(w * h).fill(1)
-  rgba.set([120, 120, 120, 255], (4 * w + 4) * 4)
-  weight[0] = 0
-  enhance(rgba, w, h, weight, { radius: 1 })
-  assert.ok(rgba[(4 * w + 4) * 4] < 60, `dot ${rgba[(4 * w + 4) * 4]}`)
-  assert.equal(rgba[0], 200)
-}
-
-for (const t of [testFrameFace, testDespeckle, testPortraitPalette, testEnhance]) {
+for (const t of [testFrameFace, testKeepAround, testPortraitPalette]) {
   t()
   console.log(`ok ${t.name}`)
 }

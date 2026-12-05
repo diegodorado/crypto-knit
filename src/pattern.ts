@@ -1,7 +1,7 @@
 // The pattern model: a grid of palette slots (0..colors-1) plus the yarn color of each slot.
 // The canvas is only a view of it.
 import UPNGModule from '@pdf-lib/upng'
-import { type Oklab, hexToOklab, hexToOklch, hexToRgb, oklabDistance, rgbToOklab } from './color.ts'
+import { type Oklab, hexToOklab, hexToOklch, hexToRgb, oklabDistance, oklabToRgb, rgbToOklab } from './color.ts'
 
 // node loads the commonjs build, whose default export ends up under .default
 const UPNG: typeof UPNGModule = (UPNGModule as any).default ?? UPNGModule
@@ -392,18 +392,7 @@ const toHex = (r: number, g: number, b: number) =>
   `#${[r, g, b].map((v) => Math.round(Math.min(255, Math.max(0, v))).toString(16).padStart(2, '0')).join('')}`
 
 /** sRGB hex from OKLab (the inverse of rgbToOklab), clamped to the sRGB gamut. */
-export function oklabToHex({ L, a, b }: Oklab) {
-  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3
-  const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3
-  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3
-  const lin = [
-    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
-    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
-    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
-  ]
-  const gamma = (c: number) => 255 * (c <= 0.0031308 ? 12.92 * c : 1.055 * Math.max(0, c) ** (1 / 2.4) - 0.055)
-  return toHex(gamma(lin[0]), gamma(lin[1]), gamma(lin[2]))
-}
+export const oklabToHex = (lab: Oklab) => toHex(...oklabToRgb(lab))
 
 /**
  * A yarn for each slot: the nearest catalog yarn to its image color, each yarn used once, in slot

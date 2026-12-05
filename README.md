@@ -21,21 +21,25 @@ yarn build
 
 ## TODO
 
-### Portrait mode (photo → pixel art)
+### Import pipeline (photo → stitches)
 
-The first version (`src/portrait.ts`, `src/portrait-detect.ts`) runs in the browser:
-1. MediaPipe finds the face and cuts out the person.
-2. The frame is set around the face.
-3. Contrast is boosted and the image is sharpened.
-4. Four colors are picked, weighted toward the face.
-5. Single stray stitches are cleaned up.
+Every import (file, photo, gallery) opens a dialog with the pipeline in `src/pipeline.ts`. It has
+two stages, both always in view, each with its own preview:
 
-The eyes come out well, but the cropping is not right yet.
+1. **Image.** Find face (frames head and shoulders, MediaPipe, `src/portrait-detect.ts`) comes
+   first. The other steps can be turned off and dragged into another order: background (a flat
+   color behind the person), simplify, brightness, contrast, saturation, warmth, sharpen and
+   outline. Each has one knob and an eye that shows the image after it in the stage's preview.
+2. **Stitches.** Choose how many colors, whether the yarns come from the picture or the nearest
+   ones in the catalog, and the cleanup. Its preview shows the final stitches, so every change in
+   stage 1 shows up there too.
 
-- [ ] Discuss the image processing pipeline: which steps to keep, in which order, and which
-      to make tunable.
-- [ ] Fix the head-and-shoulders crop: how much hair, shoulders and side margin to keep, and
-      how tight photos are handled.
+The last settings are remembered, one set for photos and one for pixel art.
+
+Research on turning a photo into a game-style pixel-art portrait (a model trained to run in the
+browser, datasets, teacher models): [docs/portrait-to-pixel-art.md](docs/portrait-to-pixel-art.md).
+
+- [ ] Tune the defaults and the knob ranges on real photos; the face framing still crops too tight.
 - [ ] Build a corpus of input/output examples (photos and hand-made pixel art) to tune the
       pipeline against, and maybe to fine-tune a model later.
 - [ ] Line art and engravings: the face detector misses them.

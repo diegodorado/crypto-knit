@@ -362,61 +362,17 @@ $status-height: 28px
     box-sizing: border-box
     background: #111
     border: 1px solid #fafafa
+    &.import
+      width: min(980px, calc(100vw - 32px))
+      max-width: none
   h2
-    margin: 0 0 8px
+    margin: 0 0 12px
     font-size: 20px
     font-weight: normal
   .hint
-    margin: 0 0 16px
-    font-size: 15px
+    margin: 12px 0 0
+    font-size: 14px
     opacity: 0.7
-  .previews
-    display: flex
-    gap: 16px
-    figure
-      flex: 1
-      margin: 0
-      min-width: 0
-    canvas
-      display: block
-      margin: 0 auto
-      image-rendering: pixelated
-      border: 1px solid #333
-    figcaption
-      text-align: center
-      margin-top: 6px
-      font-size: 14px
-      opacity: 0.7
-  ul
-    list-style: none
-    margin: 16px 0 0
-    padding: 0
-  li
-    display: flex
-    align-items: center
-    gap: 8px
-    height: 44px
-    font-size: 15px
-    & + li
-      border-top: 1px solid #333
-    .slot
-      width: 16px
-      opacity: 0.7
-    .swatch
-      flex: none
-      width: 28px
-      height: 28px
-      border: 1px solid #fafafa
-      box-sizing: border-box
-    code
-      width: 64px
-      font: inherit
-    .arrow
-      opacity: 0.5
-    .note
-      flex: 1
-      opacity: 0.7
-      white-space: nowrap
   button
     height: 36px
     padding: 0 12px
@@ -430,14 +386,190 @@ $status-height: 28px
     &:disabled
       opacity: 0.4
       cursor: default
+    &.primary, &.selected
+      background: #fafafa
+      color: #111
+      &:hover:not(:disabled)
+        background: #d8d8d8
+  ul
+    list-style: none
+    margin: 0
+    padding: 0
+  .swatch
+    flex: none
+    width: 28px
+    height: 28px
+    border: 1px solid #fafafa
+    box-sizing: border-box
+  // title and buttons on one row, so the two stages get the height
+  .head
+    display: flex
+    align-items: center
+    gap: 16px
+    margin-bottom: 12px
+    h2
+      margin: 0
+    .actions
+      flex: 1
+      margin: 0
+  // two stages stacked, each a preview beside its controls
+  .stage
+    display: flex
+    gap: 20px
+    align-items: flex-start
+    & + .stage
+      margin-top: 16px
+      padding-top: 16px
+      border-top: 1px solid #333
+    .controls
+      flex: 1
+      min-width: 0
+    h3
+      margin: 0 0 4px
+      font-size: 16px
+      font-weight: normal
+    .hint
+      margin: 0 0 8px
+  .preview
+    flex: none
+    min-width: 240px
+    margin: 0
+    canvas
+      display: block
+      margin: 0 auto
+      image-rendering: pixelated
+      border: 1px solid #333
+    figcaption
+      margin-top: 6px
+      font-size: 13px
+      text-align: center
+      opacity: 0.8
+  .steps li
+    display: flex
+    align-items: center
+    gap: 8px
+    height: 34px
+    font-size: 15px
+    &.previewing
+      background: #222
+      .eye
+        background: #fafafa
+        color: #111
+    &.off .control
+      opacity: 0.4
+    .eye
+      flex: none
+      width: 30px
+      height: 28px
+      padding: 0
+      font-size: 18px
+      border-color: #555
+    .name
+      flex: none
+      width: 112px
+      white-space: nowrap
+      cursor: pointer
+      input
+        margin: 0 4px 0 0
+        accent-color: #fafafa
+    .control
+      flex: 1
+      display: flex
+      align-items: center
+      gap: 8px
+      min-width: 0
+      input[type="range"]
+        flex: 1
+        min-width: 0
+        accent-color: #fafafa
+      .value
+        width: 36px
+        text-align: right
+        font-size: 14px
+        opacity: 0.7
+    .note
+      flex: none
+      font-size: 13px
+      color: #ffcc55
+    .handle
+      flex: none
+      width: 18px
+      font-size: 18px
+      opacity: 0.6
+      cursor: grab
+      touch-action: none
+      &.fixed
+        cursor: default
+    &.dragging
+      outline: 1px solid #fafafa
+      background: #222
+  .stitchControls
+    .field
+      display: flex
+      align-items: center
+      gap: 8px
+      height: 40px
+      font-size: 15px
+      .name
+        flex: none
+        width: 80px
+      .addAllSlot
+        margin-left: auto
+        button
+          height: 28px
+          white-space: nowrap
+      .choices
+        display: flex
+        gap: 4px
+        button
+          height: 28px
+          min-width: 36px
+          white-space: nowrap
+      .control
+        flex: 1
+        display: flex
+        align-items: center
+        gap: 8px
+        input[type="range"]
+          flex: 1
+          accent-color: #fafafa
+        .value
+          width: 36px
+          text-align: right
+          font-size: 14px
+          opacity: 0.7
+  // image colors next to the yarns picked for them
+  .matches
+    margin-top: 8px
+    border-top: 1px solid #333
+    li
+      display: flex
+      align-items: center
+      gap: 8px
+      height: 38px
+      button
+        height: 30px
+      font-size: 15px
+      & + li
+        border-top: 1px solid #333
+      .slot
+        width: 16px
+        opacity: 0.7
+      code
+        width: 64px
+        font: inherit
+      .arrow
+        opacity: 0.5
+      .note
+        flex: 1
+        opacity: 0.7
+        white-space: nowrap
   .actions
     display: flex
     justify-content: flex-end
     gap: 8px
     margin-top: 16px
-    .primary
-      background: #fafafa
-      color: #111
+
 
 // fixed width, such that a square pattern at the default 1.5 ratio fills the height between the
 // title and the status bar; the height comes from aspect-ratio (layoutCanvas)

@@ -1,9 +1,8 @@
-// Portrait mode, the pure parts: framing around a face, sharpening, a palette weighted toward the
-// face, and knitting cleanup. The browser part (finding the face, cutting out the person) is in
-// portrait-detect.ts.
+// Portraits, the pure parts: framing around a face and a palette weighted toward it. Finding the
+// face is in portrait-detect.ts; the image steps and the cleanup in pipeline.ts.
 
 import { type Oklab, oklabDistance, rgbToOklab } from './color.ts'
-import { type ImageColors, NO_COLOR, SLOTS } from './pattern.ts'
+import { type ImageColors, SLOTS } from './pattern.ts'
 
 export interface Box {
   x: number
@@ -39,58 +38,6 @@ export function frameFace(face: Box, aspect: number, image?: { w: number; h: num
   }
   const w = h * aspect
   return { x: cx - w / 2, y: cy - h * 0.42, w, h }
-}
-
-/** Separable box blur of one channel, radius r (edges clamped). */
-function boxBlur(src: Float32Array, w: number, h: number, r: number): Float32Array {
-  const tmp = new Float32Array(src.length)
-  const out = new Float32Array(src.length)
-  const n = 2 * r + 1
-  for (let y = 0; y < h; y++)
-    for (let x = 0; x < w; x++) {
-      let sum = 0
-      for (let k = -r; k <= r; k++) sum += src[y * w + Math.min(w - 1, Math.max(0, x + k))]
-      tmp[y * w + x] = sum / n
-    }
-  for (let y = 0; y < h; y++)
-    for (let x = 0; x < w; x++) {
-      let sum = 0
-      for (let k = -r; k <= r; k++) sum += tmp[Math.min(h - 1, Math.max(0, y + k)) * w + x]
-      out[y * w + x] = sum / n
-    }
-  return out
-}
-
-/**
- * Make a face survive the trip down to a few stitches: stretch the contrast of the person, then
- * sharpen (unsharp mask at the scale of a future stitch) so eyes, brows and mouth stay dark.
- * `weight` is 0..1 per pixel, how much it is the person (background is left alone).
- */
-export function enhance(
-  rgba: Uint8ClampedArray,
-  w: number,
-  h: number,
-  weight: Float32Array,
-  { radius, amount = 1.2 }: { radius: number; amount?: number }
-) {
-  const n = w * h
-  // contrast: 2nd..98th percentile of the person's luminance to the full range
-  const lum = new Float32Array(n)
-  for (let i = 0; i < n; i++) lum[i] = 0.299 * rgba[i * 4] + 0.587 * rgba[i * 4 + 1] + 0.114 * rgba[i * 4 + 2]
-  const person = [...lum].filter((_, i) => weight[i] > 0.5).sort((a, b) => a - b)
-  const lo = person.length ? person[Math.floor(person.length * 0.02)] : 0
-  const hi = person.length ? person[Math.floor(person.length * 0.98)] : 255
-  const scale = hi > lo ? 255 / (hi - lo) : 1
-  for (let c = 0; c < 3; c++) {
-    const ch = new Float32Array(n)
-    for (let i = 0; i < n; i++) ch[i] = (rgba[i * 4 + c] - lo) * scale
-    const blurred = boxBlur(ch, w, h, radius)
-    for (let i = 0; i < n; i++) {
-      const v = ch[i] + amount * (ch[i] - blurred[i])
-      // blend by person weight so the background keeps its flat color
-      rgba[i * 4 + c] = weight[i] * v + (1 - weight[i]) * rgba[i * 4 + c]
-    }
-  }
 }
 
 /**
@@ -157,38 +104,6 @@ export function portraitPalette(
  * colors, so skin highlights don't become holes; with 2 the background is part of the picture.
  */
 export const personIsYarn = (colors: number) => colors > 2
-
-/**
- * Knitting cleanup: a stitch with no neighbor of its own color (8 around it) is noise on the
- * machine; it takes the most common color around it. `keep` marks stitches to leave alone
- * (the eyes and mouth, which may honestly be one stitch).
- */
-export function despeckle(cells: Uint8Array, w: number, h: number, keep?: Uint8Array): Uint8Array {
-  const out = cells.slice()
-  const counts = new Uint8Array(SLOTS)
-  for (let y = 0; y < h; y++)
-    for (let x = 0; x < w; x++) {
-      const i = y * w + x
-      if (keep?.[i]) continue
-      counts.fill(0)
-      let same = 0
-      for (let dy = -1; dy <= 1; dy++)
-        for (let dx = -1; dx <= 1; dx++) {
-          if (!dx && !dy) continue
-          const nx = x + dx
-          const ny = y + dy
-          if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue
-          const s = cells[ny * w + nx]
-          if (s === cells[i]) same++
-          counts[s]++
-        }
-      if (same) continue
-      let best = NO_COLOR
-      for (let s = 1; s < SLOTS; s++) if (counts[s] > counts[best]) best = s
-      out[i] = best
-    }
-  return out
-}
 
 /** Stitches within `radius` of the given points (in 0..1 coordinates of the pattern). */
 export function keepAround(points: Point[], w: number, h: number, radius = 1): Uint8Array {

@@ -1,0 +1,135 @@
+// Run: yarn test
+import assert from 'node:assert/strict'
+import { CLEANUP_KNOB, IMAGE_STEPS, IMAGE_STEP_INFO, PHOTO_DEFAULTS, PIXEL_DEFAULTS, cleanup, downsample, isOn, processImage, softenMask, validOrder, withStep, workScale } from '../src/pipeline.ts'
+
+/** Every step on, every knob neutral: the image must come out as it went in. */
+const NEUTRAL = { ...PHOTO_DEFAULTS, off: [], simplify: 0, brightness: 0, contrast: 0, saturation: 0, warmth: 0, sharpen: 0, outline: 0 }
+
+const gray = (w: number, h: number, v: number) => {
+  const rgba = new Uint8ClampedArray(w * h * 4).fill(v)
+  for (let i = 0; i < w * h; i++) rgba[i * 4 + 3] = 255
+  return rgba
+}
+
+function testNeutral() {
+  const rgba = gray(6, 4, 90)
+  rgba.set([200, 40, 10, 255], 4 * 5)
+  const out = processImage(rgba, 6, 4, 2, NEUTRAL)
+  for (let i = 0; i < rgba.length; i++) assert.ok(Math.abs(out[i] - rgba[i]) <= 1, `byte ${i}: ${out[i]} vs ${rgba[i]}`)
+}
+
+function testTones() {
+  // half dark, half light
+  const w = 8, h = 2
+  const rgba = gray(w, h, 100)
+  for (let i = 0; i < w * h; i++) if (i % w >= 4) rgba.fill(160, i * 4, i * 4 + 3)
+  const spread = (out: Uint8ClampedArray) => out[4 * 4] - out[0]
+  assert.ok(spread(processImage(rgba, w, h, 1, { ...NEUTRAL, contrast: 0.8 })) > 60 * 1.5, 'contrast pulls tones apart')
+  assert.ok(spread(processImage(rgba, w, h, 1, { ...NEUTRAL, contrast: -0.8 })) < 60 / 1.5, 'and together')
+  assert.ok(processImage(rgba, w, h, 1, { ...NEUTRAL, brightness: 0.5 })[0] > 110, 'brightness lifts midtones')
+  assert.ok(processImage(rgba, w, h, 1, { ...NEUTRAL, brightness: -0.5 })[0] < 90)
+  // warmth: more red than blue
+  const warm = processImage(gray(2, 2, 128), 2, 2, 1, { ...NEUTRAL, warmth: 1 })
+  assert.ok(warm[0] > warm[2] + 10, `warm ${warm.slice(0, 3)}`)
+  // saturation -1: gray
+  const red = gray(2, 2, 0)
+  for (let i = 0; i < 4; i++) red.set([200, 50, 50, 255], i * 4)
+  const desat = processImage(red, 2, 2, 1, { ...NEUTRAL, saturation: -1 })
+  assert.ok(Math.abs(desat[0] - desat[1]) < 4 && Math.abs(desat[1] - desat[2]) < 4, `gray ${desat.slice(0, 3)}`)
+}
+
+function testBackgroundAndStop() {
+  const w = 4, h = 1
+  const rgba = gray(w, h, 50)
+  const mask = Float32Array.from([1, 1, 0, 0])
+  const s = { ...NEUTRAL, softness: 0, brightness: 0.8 }
+  const out = processImage(rgba, w, h, 1, s, mask)
+  assert.equal(out[2 * 4], 255, 'the background becomes white')
+  assert.ok(out[0] > 60 && out[0] < 255, 'the person gets the other steps')
+  // stopping after the background step: the person is untouched yet
+  assert.equal(processImage(rgba, w, h, 1, s, mask, 'background')[0], 50)
+  // without a mask, or with the step off, the background stays
+  assert.equal(processImage(rgba, w, h, 1, { ...s, brightness: 0 })[2 * 4], 50)
+  assert.equal(processImage(rgba, w, h, 1, withStep({ ...s, brightness: 0 }, 'background', false), mask)[2 * 4], 50)
+  // a soft mask ramps; a hard one is a step
+  const ramp = softenMask(Float32Array.from([0.3, 0.5, 0.7]), 1)
+  assert.ok(ramp[0] > 0 && ramp[0] < 0.5 && Math.abs(ramp[1] - 0.5) < 1e-6 && ramp[2] > 0.5 && ramp[2] < 1)
+  assert.deepEqual([...softenMask(Float32Array.from([0.4, 0.6]), 0)], [0, 1])
+}
+
+function testSharpenOutline() {
+  // a vertical edge: sharpening overshoots on both sides, the outline darkens it
+  const w = 12, h = 6
+  const rgba = gray(w, h, 60)
+  for (let i = 0; i < w * h; i++) if (i % w >= 6) rgba.fill(180, i * 4, i * 4 + 3)
+  const at = (out: Uint8ClampedArray, x: number) => out[(3 * w + x) * 4]
+  const sharp = processImage(rgba, w, h, 2, { ...NEUTRAL, sharpen: 1 })
+  assert.ok(at(sharp, 5) < 60 && at(sharp, 6) > 180, `overshoot ${at(sharp, 5)} ${at(sharp, 6)}`)
+  const lined = processImage(rgba, w, h, 2, { ...NEUTRAL, outline: 1 })
+  assert.ok(at(lined, 6) < 120, `edge darkened: ${at(lined, 6)}`)
+  assert.ok(at(lined, 0) === 60 && at(lined, 11) === 180, 'flat areas untouched')
+  // simplify keeps the edge, smooths the noise
+  const noisy = gray(w, h, 60)
+  noisy.set([90, 90, 90, 255], (2 * w + 2) * 4)
+  const smooth = processImage(noisy, w, h, 2, { ...NEUTRAL, simplify: 3 })
+  assert.ok(smooth[(2 * w + 2) * 4] < 80, `speck smoothed: ${smooth[(2 * w + 2) * 4]}`)
+  const edge = processImage(rgba, w, h, 2, { ...NEUTRAL, simplify: 3 })
+  assert.ok(at(edge, 4) < 70 && at(edge, 7) > 170, 'edge kept')
+}
+
+function testDownsample() {
+  const rgba = new Uint8ClampedArray(4 * 2 * 4)
+  // 4x2 → 2x1: left block 0 and 100, right block all 200
+  ;[0, 100, 200, 200, 100, 0, 200, 200].forEach((v, i) => rgba.fill(v, i * 4, i * 4 + 4))
+  assert.deepEqual([...downsample(rgba, 4, 2, 2)], [50, 50, 50, 50, 200, 200, 200, 200])
+  assert.equal(workScale(64, 64), 4)
+  assert.equal(workScale(200, 400), 2)
+}
+
+function testCleanup() {
+  // 6x3: a lone 2 goes; a pair of 3 goes at minSize 3 but stays at 2
+  const cells = Uint8Array.from([1, 1, 1, 1, 1, 1, 1, 2, 1, 3, 3, 1, 1, 1, 1, 1, 1, 1])
+  assert.deepEqual([...cleanup(cells, 6, 3, 1)], [...cells], '1 is off')
+  assert.deepEqual([...cleanup(cells, 6, 3, 2)], [1, 1, 1, 1, 1, 1, 1, 1, 1, 3, 3, 1, 1, 1, 1, 1, 1, 1])
+  assert.ok(cleanup(cells, 6, 3, 3).every((c) => c === 1))
+  // kept stitches stay
+  const keep = new Uint8Array(18)
+  keep[7] = 1
+  assert.equal(cleanup(cells, 6, 3, 3, keep)[7], 2)
+  // diagonal neighbors make one patch (8-connected)
+  const diag = Uint8Array.from([2, 1, 1, 1, 2, 1, 1, 1, 1])
+  assert.deepEqual([...cleanup(diag, 3, 3, 2)], [...diag])
+}
+
+function testOnOffAndOrder() {
+  const rgba = gray(2, 1, 100)
+  // a step that's off does nothing, whatever its knob
+  assert.equal(processImage(rgba, 2, 1, 1, withStep({ ...NEUTRAL, brightness: 1 }, 'brightness', false))[0], 100)
+  // order matters: brightening then pulling the tones apart is not the same as the reverse
+  const two = gray(2, 1, 60)
+  two.fill(140, 4, 7)
+  const rest = IMAGE_STEPS.filter((x) => x !== 'brightness' && x !== 'contrast')
+  const s = { ...NEUTRAL, brightness: 0.7, contrast: 0.9 }
+  const brightFirst = processImage(two, 2, 1, 1, { ...s, order: ['brightness', 'contrast', ...rest] })
+  const contrastFirst = processImage(two, 2, 1, 1, { ...s, order: ['contrast', 'brightness', ...rest] })
+  assert.notDeepEqual([...brightFirst], [...contrastFirst])
+  // stopping after a step follows the order: after contrast (first) there's no brightening yet
+  const onlyContrast = processImage(two, 2, 1, 1, withStep(s, 'brightness', false))
+  assert.deepEqual([...processImage(two, 2, 1, 1, { ...s, order: ['contrast', 'brightness', ...rest] }, null, 'contrast')], [...onlyContrast])
+  // a broken saved order falls back to the default
+  assert.deepEqual(validOrder(['simplify']), IMAGE_STEPS)
+  assert.deepEqual(validOrder([...IMAGE_STEPS].reverse()), [...IMAGE_STEPS].reverse())
+  assert.ok(isOn(withStep(PIXEL_DEFAULTS, 'sharpen', true), 'sharpen'))
+  assert.ok(IMAGE_STEPS.every((id) => !isOn(PIXEL_DEFAULTS, id)), 'pixel art starts with every image step off')
+}
+
+function testSteps() {
+  // every knob names a setting, and every setting has a control
+  const keys = new Set([...Object.values(IMAGE_STEP_INFO).map((i) => i.knob.key), CLEANUP_KNOB.key, 'face', 'order', 'off', 'yarns'])
+  assert.deepEqual([...keys].sort(), Object.keys(PHOTO_DEFAULTS).sort())
+}
+
+for (const t of [testNeutral, testTones, testBackgroundAndStop, testSharpenOutline, testDownsample, testCleanup, testOnOffAndOrder, testSteps]) {
+  t()
+  console.log(`ok ${t.name}`)
+}
