@@ -128,8 +128,8 @@ const findMachine = (id: string | null) => machines.find((m) => m.id === id)
 let machine: Machine = findMachine(localStorage.getItem('machine')) ?? machines[0]
 
 // the pattern: the source of truth, the canvas only shows it
-let width = 32
-let height = 32
+let width = 64
+let height = 64
 let aspect = DEFAULT_ASPECT
 let cells = new Uint8Array(width * height)
 let threads = [...DEFAULT_THREADS]
