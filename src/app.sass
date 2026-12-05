@@ -416,16 +416,14 @@ $status-height: 28px
     border: 1px solid #fafafa
     box-sizing: border-box
   // title and buttons on one row, so the two stages get the height
-  .head
-    display: flex
-    align-items: center
-    gap: 16px
-    margin-bottom: 12px
-    h2
-      margin: 0
-    .actions
-      flex: 1
-      margin: 0
+  // the buttons stay in view at the bottom while the dialog scrolls
+  .import > .actions
+    position: sticky
+    bottom: -20px
+    margin: 16px -20px -20px
+    padding: 12px 20px
+    background: #111
+    border-top: 1px solid #333
   // two stages stacked, each a preview beside its controls
   .stage
     display: flex

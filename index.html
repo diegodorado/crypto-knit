@@ -140,13 +140,7 @@
     <!-- every import: 1 the image steps, 2 the stitches (colors, yarns, cleanup), both always in view -->
     <div id="importModal" class="modal" hidden>
       <div class="dialog import" role="dialog" aria-labelledby="importTitle">
-        <div class="head">
-          <h2 id="importTitle">Import</h2>
-          <div class="actions">
-            <button id="importCancelBtn">Cancel</button>
-            <button id="importDoneBtn" class="primary">Done</button>
-          </div>
-        </div>
+        <h2 id="importTitle">Import</h2>
         <section class="stage">
           <figure class="preview">
             <canvas id="stepPreview"></canvas>
@@ -170,6 +164,10 @@
             <ul id="matchRows" class="matches"></ul>
           </div>
         </section>
+        <div class="actions">
+          <button id="importCancelBtn">Cancel</button>
+          <button id="importDoneBtn" class="primary">Done</button>
+        </div>
       </div>
     </div>
 
