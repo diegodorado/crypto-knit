@@ -69,6 +69,11 @@ $status-height: 28px
     margin-top: 16px
   .palette[hidden]
     display: none
+  button:disabled
+    opacity: 0.3
+    cursor: default
+    &:hover
+      background: #111
   // number of colors, right under the colors: the count over "colors"
   button.colorsBtn
     flex: none
@@ -430,7 +435,7 @@ $status-height: 28px
     justify-content: flex-end
     gap: 8px
     margin-top: 16px
-    #matchDoneBtn
+    .primary
       background: #fafafa
       color: #111
 

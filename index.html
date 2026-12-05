@@ -39,6 +39,9 @@
             <button id="fillBtn" class="tool" data-tooltip="Fill (F)"><i class="las la-fill-drip"></i></button>
             <button id="brushSizeBtn" class="brushSizeBtn" data-tooltip="Pencil size ([ and ])"></button>
             <div id="brushMenu" class="brushMenu" hidden></div>
+            <button id="undoBtn" class="tool first" data-tooltip="Undo (Ctrl+Z)"><i class="las la-undo"></i></button>
+            <button id="redoBtn" class="tool" data-tooltip="Redo (Ctrl+Shift+Z)"><i class="las la-redo"></i></button>
+            <button id="clearBtn" class="tool first" data-tooltip="Clear canvas"><i class="las la-trash-alt"></i></button>
             <div id="threadPicker" class="picker" hidden>
               <div id="threadSwatches"></div>
               <div id="yarnEditor" hidden>
@@ -145,7 +148,18 @@
         <ul id="matchRows"></ul>
         <div class="actions">
           <button id="matchAddAllBtn">Add all to catalog</button>
-          <button id="matchDoneBtn">Done</button>
+          <button id="matchDoneBtn" class="primary">Done</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="clearModal" class="modal" hidden>
+      <div class="dialog" role="alertdialog" aria-labelledby="clearTitle">
+        <h2 id="clearTitle">Clear the canvas?</h2>
+        <p class="hint">Every stitch goes back to the background color (slot 1). You can undo it.</p>
+        <div class="actions">
+          <button id="clearCancelBtn">Cancel</button>
+          <button id="clearOkBtn" class="primary">Clear</button>
         </div>
       </div>
     </div>

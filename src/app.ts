@@ -2,6 +2,7 @@ import knitShader from './knit.frag?raw'
 import { type Hsv, hexToHsv, hsvToHex, rgbToOklab } from './color.ts'
 import { type GalleryImage, loadGallery } from './gallery.ts'
 import { type Box, type Point, despeckle, keepAround, personIsYarn, portraitPalette } from './portrait.ts'
+import { History } from './history.ts'
 import './app.sass'
 import { Passap } from './machines/passap.ts'
 import { Brother, BROTHER_MODELS } from './machines/brother.ts'
@@ -250,6 +251,12 @@ const updateCursorSize = () => {
 
 /** After a stroke or fill: the cells are now the pattern, not the imported image. */
 const commitDrawing = () => {
+  // the first change of a stroke makes it one undo step
+  if (strokeBefore) {
+    undoHistory.push(strokeBefore)
+    strokeBefore = null
+    updateHistoryUI()
+  }
   if (importedImage) {
     importedImage = null
     updatePatternInfo()
@@ -263,6 +270,7 @@ const handleCanvasMouseDown = (ev: MouseEvent) => {
   moveCursor(ev)
   // no painting while resizing: cancel would throw the strokes away
   if (sizeStart) return
+  strokeBefore = snapshot()
   if (tool === 'fill') {
     if (floodFill(cells, width, height, x, y, paletteIndex)) commitDrawing()
     return
@@ -273,6 +281,7 @@ const handleCanvasMouseDown = (ev: MouseEvent) => {
 
 const handleCanvasMouseUp = () => {
   mouseDown = false
+  strokeBefore = null
 }
 
 /** Track the cell under the mouse; returns whether it changed. */
@@ -347,6 +356,7 @@ const importImage = (src: string, name: string, done?: () => void, pixelated = f
   // gallery images come from another origin: ask for CORS so the pixels can be read
   img.crossOrigin = 'anonymous'
   img.onload = () => {
+    checkpoint()
     const imported = indexImage(rasterize(img, width, height, NO_CROP, pixelated), width, height, catalog, colors)
     cells = imported.cells
     threads = imported.threads
@@ -410,6 +420,7 @@ const handlePortraitChange = () => {
       const { preparePortrait } = await import('./portrait-detect.ts')
       const prepared = await preparePortrait(img, width / (height * aspect))
       const { image, mask, face, features } = prepared
+      checkpoint()
       const palette = portraitColors(image, mask, face)
       importedImage = { image, colors: palette, crop: { ...NO_CROP }, pixelated: false, portrait: { features, mask, face } }
       cells = portraitCells(width, height)
@@ -498,12 +509,116 @@ const setCanvasSize = (w: number, h: number, from: Omit<Sized, 'aspect'> = { cel
     : resample(from.cells, from.width, from.height, w, h)
   width = w
   height = h
+  showSize()
+  render()
+}
+
+/** Canvas resolution, size button and layout for the current width and height. */
+const showSize = () => {
   canvas.width = width
   canvas.height = height
   sizeBtn.innerHTML = `<span>${width}</span><span>${height}</span>`
   sizeBtn.dataset.tooltip = `Size: ${width} × ${height} stitches`
   layoutCanvas()
+}
+
+// --- undo / redo: whole-pattern snapshots, including the held image, so undoing back past the
+// first stroke makes the image held again (lossless resizing and recoloring come back with it)
+
+interface Snapshot {
+  width: number
+  height: number
+  aspect: number
+  cells: Uint8Array
+  threads: string[]
+  colors: number
+  held: typeof importedImage
+}
+
+const undoHistory = new History<Snapshot>()
+/** The state when the current stroke started; pushed on the stroke's first change. */
+let strokeBefore: Snapshot | null = null
+
+/** A copy of the held image record: crop and colors are changed in place while it's held. */
+const copyHeld = (h: typeof importedImage) => (h ? { ...h, crop: { ...h.crop }, colors: [...h.colors] } : null)
+
+const snapshot = (): Snapshot => ({
+  width,
+  height,
+  aspect,
+  cells: cells.slice(),
+  threads: [...threads],
+  colors,
+  held: copyHeld(importedImage),
+})
+
+/** Remember the current state as an undo step, before a change. */
+const checkpoint = () => {
+  undoHistory.push(snapshot())
+  updateHistoryUI()
+}
+
+const restore = (s: Snapshot) => {
+  ;({ width, height, aspect, colors } = s)
+  cells = s.cells.slice()
+  threads = [...s.threads]
+  importedImage = copyHeld(s.held)
+  paletteIndex = Math.min(paletteIndex, colors - 1)
+  if (previewThreads) previewThreads = null
+  showSize()
+  updateColorsUI()
+  updateSelectedColor()
   render()
+  saveState()
+  // the yarn dialog follows the held image, and closes once there is none
+  if (!matchModal.hidden) {
+    if (importedImage) renderYarnMatch()
+    else closeYarnMatch()
+  }
+}
+
+/** Undo (or redo); not while resizing or in the middle of a stroke. */
+const stepHistory = (redo: boolean) => {
+  if (sizeStart || mouseDown || !clearModal.hidden) return
+  closeThreadPicker()
+  const s = redo ? undoHistory.redo(snapshot()) : undoHistory.undo(snapshot())
+  if (s) restore(s)
+  updateHistoryUI()
+}
+
+// --- clear: every stitch to slot 0, after a confirmation; one undo step
+
+const clearModal = $('clearModal')
+
+const openClearPrompt = () => {
+  closeThreadPicker()
+  clearModal.hidden = false
+  // Enter confirms, Escape cancels
+  $('clearOkBtn').focus()
+}
+
+const closeClearPrompt = () => {
+  clearModal.hidden = true
+}
+
+const clearCanvas = () => {
+  closeClearPrompt()
+  checkpoint()
+  cells = new Uint8Array(width * height)
+  // nothing of the image is left to redraw
+  importedImage = null
+  updatePatternInfo()
+  render()
+  saveState()
+  setStatus('Canvas cleared (undo brings it back)')
+}
+
+const undoBtn = $<HTMLButtonElement>('undoBtn')
+const redoBtn = $<HTMLButtonElement>('redoBtn')
+
+const updateHistoryUI = () => {
+  undoBtn.disabled = !undoHistory.canUndo
+  redoBtn.disabled = !undoHistory.canRedo
 }
 
 // the pattern lives in the url hash, see encodeState
@@ -524,6 +639,8 @@ const tryLoadState = async () => {
   if (location.hash.length < 2) return
   try {
     const state = await decodeState(location.hash)
+    undoHistory.clear()
+    updateHistoryUI()
     threads = state.threads
     colors = state.colors
     paletteIndex = Math.min(paletteIndex, colors - 1)
@@ -733,6 +850,7 @@ const pickThreadColor = (thread: string) => {
   const next = pickThread(threads, paletteIndex, thread)
   previewThreads = null
   if (next.some((t, i) => t !== threads[i])) {
+    checkpoint()
     threads = next
     saveState()
   }
@@ -835,6 +953,7 @@ const toggleColorsMenu = (open = colorsMenu.hidden) => {
 const setColors = (n: number) => {
   if (n === colors) return
   closeThreadPicker()
+  checkpoint()
   colors = n
   const held = importedImage
   if (held?.portrait) {
@@ -950,7 +1069,7 @@ const reorderSlot = (from: number, to: number) => {
 const setupPaletteButton = (btn: HTMLElement, slot: number) => {
   let timer: ReturnType<typeof setTimeout> | undefined
   let suppressClick = false
-  let drag: { startY: number; at: number; active: boolean } | null = null
+  let drag: { startY: number; at: number; active: boolean; before?: Snapshot } | null = null
   btn.addEventListener('click', (e) => {
     if (suppressClick) {
       // the click that ends a long press or a drag
@@ -981,6 +1100,7 @@ const setupPaletteButton = (btn: HTMLElement, slot: number) => {
     if (!drag.active) {
       if (Math.abs(e.clientY - drag.startY) < DRAG_THRESHOLD) return
       drag.active = true
+      drag.before = snapshot()
       clearTimeout(timer)
       closeThreadPicker()
       paletteBtns[drag.at].classList.add('dragging')
@@ -997,7 +1117,11 @@ const setupPaletteButton = (btn: HTMLElement, slot: number) => {
     if (drag?.active) {
       paletteBtns[drag.at].classList.remove('dragging')
       suppressClick = true
-      if (drag.at !== slot) saveState()
+      if (drag.at !== slot) {
+        undoHistory.push(drag.before!)
+        updateHistoryUI()
+        saveState()
+      }
     }
     drag = null
   }
@@ -1020,6 +1144,8 @@ const MAX_MARGIN = 50
 
 interface PaneStart extends Sized {
   imageCrop: Crop | null
+  /** The whole state when the pane opened: one undo step if the change is applied. */
+  before: Snapshot
 }
 
 let sizeStart: PaneStart | null = null
@@ -1056,7 +1182,7 @@ const showSizeValues = () => {
 
 const openSizePane = () => {
   closeThreadPicker()
-  sizeStart = { cells, width, height, aspect, imageCrop: importedImage ? { ...importedImage.crop } : null }
+  sizeStart = { cells, width, height, aspect, imageCrop: importedImage ? { ...importedImage.crop } : null, before: snapshot() }
   paneCrop = importedImage ? { ...importedImage.crop } : { ...NO_CROP }
   setCropBounds()
   showSizeValues()
@@ -1126,7 +1252,11 @@ const confirmSize = () => {
     : SIDES.some((s) => paneCrop[s] !== 0)
   const changed = width !== start.width || height !== start.height || aspect !== start.aspect || cropChanged
   closeSizePane()
-  if (changed) saveState()
+  if (changed) {
+    undoHistory.push(start.before)
+    updateHistoryUI()
+    saveState()
+  }
 }
 
 const cancelSize = () => {
@@ -1183,6 +1313,22 @@ const init = () => {
     if (li.dataset.id !== machine.id) changeMachine(li.dataset.id!)
   })
   brushMenu.innerHTML = BRUSH_SIZES.map((n) => `<button data-size="${n}">${n}</button>`).join('')
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform)
+  undoBtn.dataset.tooltip = `Undo (${mac ? '⌘Z' : 'Ctrl+Z'})`
+  redoBtn.dataset.tooltip = `Redo (${mac ? '⇧⌘Z' : 'Ctrl+Shift+Z'})`
+  $('clearBtn').addEventListener('click', (e) => {
+    e.stopPropagation()
+    if (!sizeStart) openClearPrompt()
+  })
+  clearModal.addEventListener('click', (e) => {
+    e.stopPropagation()
+    if (e.target === clearModal) closeClearPrompt()
+  })
+  $('clearCancelBtn').addEventListener('click', closeClearPrompt)
+  $('clearOkBtn').addEventListener('click', clearCanvas)
+  undoBtn.addEventListener('click', () => stepHistory(false))
+  redoBtn.addEventListener('click', () => stepHistory(true))
+  updateHistoryUI()
   pencilBtn.addEventListener('click', () => setTool('pencil'))
   fillBtn.addEventListener('click', () => setTool('fill'))
   brushSizeBtn.addEventListener('click', (e) => {
@@ -1221,10 +1367,12 @@ const init = () => {
   matchRows.addEventListener('click', (e) => {
     const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-slot]')
     if (!b || b.disabled) return
+    checkpoint()
     useExactColor(Number(b.dataset.slot))
     afterMatchChange()
   })
   matchAddAllBtn.addEventListener('click', () => {
+    checkpoint()
     for (let slot = 0; slot < colors; slot++) useExactColor(slot)
     afterMatchChange()
   })
@@ -1244,6 +1392,10 @@ const init = () => {
   })
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return
+    if (!clearModal.hidden) {
+      closeClearPrompt()
+      return
+    }
     if (!matchModal.hidden) {
       closeYarnMatch()
       return
@@ -1388,7 +1540,14 @@ const init = () => {
   window.addEventListener(
     'keydown',
     (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || !matchModal.hidden) return
+      if (e.target instanceof HTMLInputElement) return
+      // Ctrl/Cmd+Z undo, Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y redo
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.code === 'KeyZ' || e.code === 'KeyY')) {
+        e.preventDefault()
+        stepHistory(e.code === 'KeyY' || e.shiftKey)
+        return
+      }
+      if (!matchModal.hidden || !clearModal.hidden) return
       const digit = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code)
       if (digit !== -1 && digit < colors) changePaletteIndex(digit)
       else if (e.code === 'KeyP') setTool('pencil')
