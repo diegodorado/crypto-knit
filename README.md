@@ -30,11 +30,14 @@ two stages, both always in view, each with its own preview:
    first. The other steps can be turned off and dragged into another order: background (a flat
    color behind the person), simplify, brightness, contrast, saturation, warmth, sharpen and
    outline. Each has one knob and an eye that shows the image after it in the stage's preview.
-2. **Stitches.** Choose how many colors, whether the yarns come from the picture or the nearest
-   ones in the catalog, and the cleanup. Its preview shows the final stitches, so every change in
+   The steps work on the picture at its own proportions, whatever the pattern's size.
+2. **Stitches.** Choose the size in stitches, how many colors, whether the yarns come from the picture or the nearest
+   ones in the catalog, and the cleanup. The pattern is the largest centered part of the image
+   with the pattern's shape (dimmed outside it in stage 1's preview), averaged down to stitches. Its preview shows the final stitches, so every change in
    stage 1 shows up there too.
 
-The last settings are remembered, one set for photos and one for pixel art.
+Nothing in the app changes until Done; Cancel takes the whole import back. The last settings are
+remembered, one set for photos and one for pixel art.
 
 Research on turning a photo into a game-style pixel-art portrait (a model trained to run in the
 browser, datasets, teacher models): [docs/portrait-to-pixel-art.md](docs/portrait-to-pixel-art.md).

@@ -105,8 +105,91 @@ export const IMAGE_STEP_INFO: Record<ImageStepId | 'face', { label: string; knob
 
 export const CLEANUP_KNOB: Knob = { key: 'cleanup', min: 1, max: 6, step: 1 }
 
-/** Working pixels per stitch: 4, fewer for big patterns so a knob still answers quickly. */
-export const workScale = (w: number, h: number) => Math.max(1, Math.min(4, Math.floor(Math.sqrt(400_000 / (w * h)))))
+/**
+ * The image steps work on the picture at its own proportions, this many pixels on its long side,
+ * whatever the pattern's size: changing the size only changes how the result is cut and averaged
+ * into stitches, not the image steps.
+ */
+export const WORK_LONG_SIDE = 384
+
+/**
+ * Pixels per "stitch" for the steps that work at stitch scale (sharpen, outline): a stitch of a
+ * pattern 96 stitches across the work image.
+ */
+export const STEP_SCALE = WORK_LONG_SIDE / 96
+
+/** Work image size for a picture region rw x rh: its proportions, WORK_LONG_SIDE on the long side. */
+export function workSize(rw: number, rh: number): [number, number] {
+  const k = WORK_LONG_SIDE / Math.max(rw, rh)
+  return [Math.max(1, Math.round(rw * k)), Math.max(1, Math.round(rh * k))]
+}
+
+export interface Rect {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+/** The largest box of proportions `ratio` (width / height) centered in W x H. */
+export function coverBox(W: number, H: number, ratio: number): Rect {
+  const w = Math.min(W, H * ratio)
+  const h = w / ratio
+  return { x: (W - w) / 2, y: (H - h) / 2, w, h }
+}
+
+/** Per output pixel, the source pixels a span [start, start + n * step) covers and how much of each. */
+function spans(start: number, step: number, n: number, size: number) {
+  return Array.from({ length: n }, (_, o) => {
+    const a = start + o * step
+    const b = a + step
+    const out: [number, number][] = []
+    for (let i = Math.floor(a); i < Math.ceil(b); i++) {
+      const wt = Math.min(b, i + 1) - Math.max(a, i)
+      if (wt > 1e-9) out.push([Math.min(size - 1, Math.max(0, i)), wt / step])
+    }
+    return out
+  })
+}
+
+/**
+ * Average the part `box` (in pixels, fractional) of a W x H RGBA image down (or up) to ow x oh:
+ * each output pixel is the area-weighted mean of the source pixels it covers.
+ */
+export function resampleArea(
+  rgba: Uint8ClampedArray | Uint8Array,
+  W: number,
+  H: number,
+  box: Rect,
+  ow: number,
+  oh: number
+): Uint8ClampedArray {
+  const xs = spans(box.x, box.w / ow, ow, W)
+  const ys = spans(box.y, box.h / oh, oh, H)
+  // rows first: every source row the box touches, ow wide
+  const y0 = Math.max(0, Math.floor(box.y))
+  const y1 = Math.min(H, Math.ceil(box.y + box.h))
+  const tmp = new Float32Array((y1 - y0) * ow * 4)
+  for (let y = y0; y < y1; y++)
+    for (let o = 0; o < ow; o++) {
+      const t = ((y - y0) * ow + o) * 4
+      for (const [x, wt] of xs[o]) {
+        const p = (y * W + x) * 4
+        for (let c = 0; c < 4; c++) tmp[t + c] += rgba[p + c] * wt
+      }
+    }
+  const out = new Uint8ClampedArray(ow * oh * 4)
+  for (let o = 0; o < oh; o++)
+    for (let x = 0; x < ow; x++) {
+      const sum = [0, 0, 0, 0]
+      for (const [y, wt] of ys[o]) {
+        const t = ((Math.min(y1 - 1, Math.max(y0, y)) - y0) * ow + x) * 4
+        for (let c = 0; c < 4; c++) sum[c] += tmp[t + c] * wt
+      }
+      for (let c = 0; c < 4; c++) out[(o * ow + x) * 4 + c] = Math.round(sum[c])
+    }
+  return out
+}
 
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v)
 

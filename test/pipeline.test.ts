@@ -1,6 +1,6 @@
 // Run: yarn test
 import assert from 'node:assert/strict'
-import { CLEANUP_KNOB, IMAGE_STEPS, IMAGE_STEP_INFO, PHOTO_DEFAULTS, PIXEL_DEFAULTS, boxBlur, cleanup, downsample, isOn, newStepCache, processImage, softenMask, validOrder, withStep, workScale } from '../src/pipeline.ts'
+import { CLEANUP_KNOB, IMAGE_STEPS, IMAGE_STEP_INFO, PHOTO_DEFAULTS, PIXEL_DEFAULTS, boxBlur, cleanup, downsample, isOn, newStepCache, processImage, softenMask, validOrder, withStep, workSize, coverBox, resampleArea, WORK_LONG_SIDE } from '../src/pipeline.ts'
 
 /** Every step on, every knob neutral: the image must come out as it went in. */
 const NEUTRAL = { ...PHOTO_DEFAULTS, off: [], simplify: 0, brightness: 0, contrast: 0, saturation: 0, warmth: 0, sharpen: 0, outline: 0 }
@@ -82,8 +82,33 @@ function testDownsample() {
   // 4x2 → 2x1: left block 0 and 100, right block all 200
   ;[0, 100, 200, 200, 100, 0, 200, 200].forEach((v, i) => rgba.fill(v, i * 4, i * 4 + 4))
   assert.deepEqual([...downsample(rgba, 4, 2, 2)], [50, 50, 50, 50, 200, 200, 200, 200])
-  assert.equal(workScale(64, 64), 4)
-  assert.equal(workScale(200, 400), 2)
+}
+
+function testWorkSizeAndCover() {
+  // the picture's own proportions, the long side fixed, whatever the pattern
+  assert.deepEqual(workSize(400, 400), [WORK_LONG_SIDE, WORK_LONG_SIDE])
+  assert.deepEqual(workSize(1000, 500), [WORK_LONG_SIDE, WORK_LONG_SIDE / 2])
+  // the largest centered box of a shape: a tall pattern out of a square picture keeps the middle
+  assert.deepEqual(coverBox(300, 300, 2 / 3), { x: 50, y: 0, w: 200, h: 300 })
+  assert.deepEqual(coverBox(300, 100, 1), { x: 100, y: 0, w: 100, h: 100 })
+}
+
+function testResampleArea() {
+  const px = (vals: number[]) => {
+    const out = new Uint8ClampedArray(vals.length * 4)
+    vals.forEach((v, i) => out.fill(v, i * 4, i * 4 + 4))
+    return out
+  }
+  // 4x2 → 2x1 over the whole image: block averages, like downsample
+  const img = px([0, 100, 200, 200, 100, 0, 200, 200])
+  assert.deepEqual([...resampleArea(img, 4, 2, { x: 0, y: 0, w: 4, h: 2 }, 2, 1)], [...downsample(img, 4, 2, 2)])
+  // a box not on pixel edges: [0.5, 2.5) of 0, 100, 200 → half 0, all 100, half 200 = 100
+  const row = px([0, 100, 200])
+  assert.deepEqual([...resampleArea(row, 3, 1, { x: 0.5, y: 0, w: 2, h: 1 }, 1, 1)], [100, 100, 100, 100])
+  // 3 → 2: each output covers 1.5 pixels
+  assert.deepEqual([...resampleArea(row, 3, 1, { x: 0, y: 0, w: 3, h: 1 }, 2, 1)].filter((_, i) => i % 4 === 0), [33, 167])
+  // upscaling just repeats
+  assert.deepEqual([...resampleArea(px([10, 90]), 2, 1, { x: 0, y: 0, w: 2, h: 1 }, 4, 1)].filter((_, i) => i % 4 === 0), [10, 10, 90, 90])
 }
 
 function testCleanup() {
@@ -177,7 +202,7 @@ function testSteps() {
   assert.deepEqual([...keys].sort(), Object.keys(PHOTO_DEFAULTS).sort())
 }
 
-for (const t of [testNeutral, testTones, testBackgroundAndStop, testSharpenOutline, testDownsample, testCleanup, testOnOffAndOrder, testCache, testBoxBlur, testSteps]) {
+for (const t of [testNeutral, testTones, testBackgroundAndStop, testSharpenOutline, testDownsample, testWorkSizeAndCover, testResampleArea, testCleanup, testOnOffAndOrder, testCache, testBoxBlur, testSteps]) {
   t()
   console.log(`ok ${t.name}`)
 }

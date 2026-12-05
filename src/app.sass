@@ -291,6 +291,20 @@ $status-height: 28px
         background: #111
         color: #fafafa
         font: 16px Inconsolata
+    .presets
+      display: flex
+      gap: 4px
+      margin-bottom: 4px
+      button
+        flex: 1
+        width: auto
+        height: 28px
+        padding: 0
+        font: 15px Inconsolata
+        border: 1px solid #fafafa
+        &.selected
+          background: #fafafa
+          color: #111
     .section
       margin: 12px 0 4px
       padding-top: 8px
@@ -513,6 +527,19 @@ $status-height: 28px
       .name
         flex: none
         width: 80px
+      .size
+        display: flex
+        align-items: center
+        gap: 6px
+        font-size: 14px
+        input
+          width: 64px
+          height: 26px
+          padding: 0 6px
+          background: #111
+          color: #fafafa
+          border: 1px solid #555
+          font: inherit
       .addAllSlot
         margin-left: auto
         button

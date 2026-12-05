@@ -13,13 +13,15 @@ import {
   PHOTO_DEFAULTS,
   PIXEL_DEFAULTS,
   cleanup,
-  downsample,
   isOn,
   newStepCache,
   processImage,
   validOrder,
   withStep,
-  workScale,
+  STEP_SCALE,
+  coverBox,
+  resampleArea,
+  workSize,
 } from './pipeline.ts'
 import { History } from './history.ts'
 import './app.sass'
@@ -114,6 +116,7 @@ const yarnCancelBtn = $('yarnCancelBtn')
 const canvasWrapper = $('canvasWrapper')
 const sizeBtn = $('sizeBtn')
 const sizePane = $('sizePane')
+const sizePresets = $('sizePresets')
 const widthRange = $<HTMLInputElement>('widthRange')
 const heightRange = $<HTMLInputElement>('heightRange')
 const widthNumber = $<HTMLInputElement>('widthNumber')
@@ -392,13 +395,19 @@ const maskToRgba = (mask: Float32Array) => {
   return out
 }
 
-/** The part of the image the pattern shows: the frame around the face (if on), then the crop. */
-const sourceRect = (held: Held, w: number, h: number): Box => {
+/** Width / height of the head-and-shoulders frame around a face (the pattern is cut out of it). */
+const FACE_FRAME_RATIO = 0.8
+
+/**
+ * The part of the picture the image steps work on: the frame around the face (if on), then the
+ * crop. It doesn't depend on the pattern's size; stage 2 cuts the pattern's shape out of it.
+ */
+const sourceRect = (held: Held): Box => {
   const [iw, ih] = imageSize(held.image)
   let r: Box = { x: 0, y: 0, w: iw, h: ih }
   const face = held.settings.face ? held.detection?.face : null
   if (face) {
-    const f = frameFace(face, w / (h * aspect), { w: iw, h: ih })
+    const f = frameFace(face, FACE_FRAME_RATIO, { w: iw, h: ih })
     // the frame size knob grows or shrinks it around the face, which frameFace puts 42% down
     const k = held.settings.frame
     const cx = f.x + f.w / 2
@@ -424,13 +433,17 @@ const pipelineCaches = new WeakMap<
   { key: string; raw: Uint8ClampedArray; mask: Float32Array | null; steps: StepCache }
 >()
 
-/** The pipeline's image at work resolution, after `stopAfter` (or all image steps). */
+/**
+ * The pipeline's image after `stopAfter` (or all image steps), and the box in it that becomes the
+ * w x h pattern. A photo is worked at its own proportions (WORK_LONG_SIDE), the same for any
+ * pattern size, and the pattern is the largest centered box of its shape. Pixel art is drawn
+ * straight at one pixel per stitch.
+ */
 const pipelineImage = (held: Held, w: number, h: number, stopAfter?: ImageStepId | 'face') => {
-  const k = held.pixelated ? 1 : workScale(w, h)
-  const W = w * k
-  const H = h * k
+  const rect = sourceRect(held)
+  const [W, H] = held.pixelated ? [w, h] : workSize(rect.w, rect.h)
+  const box = held.pixelated ? { x: 0, y: 0, w: W, h: H } : coverBox(W, H, w / (h * aspect))
   const [iw, ih] = imageSize(held.image)
-  const rect = sourceRect(held, w, h)
   const det = held.detection
   const withMask = !!det && isOn(held.settings, 'background')
   const key = JSON.stringify([W, H, rect, held.pixelated, withMask && det.mask.width])
@@ -447,8 +460,9 @@ const pipelineImage = (held: Held, w: number, h: number, stopAfter?: ImageStepId
     pipelineCaches.set(held.image, cached)
   }
   const { raw, mask } = cached
-  const rgba = stopAfter === 'face' ? raw : processImage(raw, W, H, k, held.settings, mask, stopAfter, cached.steps)
-  return { rgba, W, H, k, mask, rect }
+  const scale = held.pixelated ? 1 : STEP_SCALE
+  const rgba = stopAfter === 'face' ? raw : processImage(raw, W, H, scale, held.settings, mask, stopAfter, cached.steps)
+  return { rgba, W, H, box, mask, rect }
 }
 
 /**
@@ -458,10 +472,17 @@ const pipelineImage = (held: Held, w: number, h: number, stopAfter?: ImageStepId
  */
 const pipelineCells = (held: Held, w: number, h: number, repalette: boolean) => {
   const s = held.settings
-  const { rgba, W, H, k, mask, rect } = pipelineImage(held, w, h)
-  const small = k === 1 ? rgba : downsample(rgba, W, H, k)
-  const alpha = mask ? downsample(maskToRgba(mask), W, H, k) : null
-  // face and features in 0..1 of the pattern
+  const { rgba, W, H, box, mask, rect: source } = pipelineImage(held, w, h)
+  const same = box.w === w && box.h === h && box.x === 0 && box.y === 0
+  const small = same ? rgba : resampleArea(rgba, W, H, box, w, h)
+  const alpha = mask ? (same ? maskToRgba(mask) : resampleArea(maskToRgba(mask), W, H, box, w, h)) : null
+  // the picture region the pattern shows, for the face and features in 0..1 of the pattern
+  const rect = {
+    x: source.x + (box.x / W) * source.w,
+    y: source.y + (box.y / H) * source.h,
+    w: (box.w / W) * source.w,
+    h: (box.h / H) * source.h,
+  }
   const [iw, ih] = imageSize(held.image)
   const det = held.detection
   const toUnit = (x: number, y: number) => ({ x: (x - rect.x) / rect.w, y: (y - rect.y) / rect.h })
@@ -501,17 +522,25 @@ const yarnsFor = (held: Held) => {
   return out
 }
 
-/** Redraw the pattern from the held image; a new palette (and yarns) if `repalette`. */
+/** Show the current pattern in the app (canvas, palette, info line) and keep it. */
+const showPattern = () => {
+  updatePatternInfo()
+  updateSelectedColor()
+  render()
+  saveState()
+}
+
+/**
+ * Redraw the pattern from the held image; a new palette (and yarns) if `repalette`. While the
+ * import dialog is open only its previews change: the app shows the result on Done.
+ */
 const rerunPipeline = (repalette: boolean) => {
   const held = importedImage
   if (!held) return
   cells = pipelineCells(held, width, height, repalette).cells
   if (repalette) threads = yarnsFor(held)
-  updatePatternInfo()
-  updateSelectedColor()
-  render()
-  saveState()
-  if (!importModal.hidden) renderImportPreview()
+  if (importModal.hidden) showPattern()
+  else renderImportPreview()
 }
 
 // pipeline settings: the last used, one set for photos and one for pixel art
@@ -573,9 +602,8 @@ const importImage = (src: string, name: string, done?: () => void, pixelated = f
   img.onload = () => {
     checkpoint()
     importedImage = { image: img, colors: [], crop: { ...NO_CROP }, pixelated, settings: loadSettings(pixelated), detection: null }
-    rerunPipeline(true)
     done?.()
-    openImportDialog()
+    openImportDialog(true)
     ensureDetection()
   }
   img.onerror = () => setStatus(`Could not load ${name}`, 'error')
@@ -649,6 +677,18 @@ const setCanvasSize = (w: number, h: number, from: Omit<Sized, 'aspect'> = { cel
   height = h
   showSize()
   render()
+}
+
+/** Square sizes offered as one-click shortcuts, in the Size pane and the import dialog. */
+const SIZE_PRESETS = [32, 48, 64, 96, 128]
+
+const presetButtons = () =>
+  SIZE_PRESETS.map((n) => `<button data-preset="${n}" title="${n} × ${n} stitches">${n}</button>`).join('')
+
+/** Highlight the preset matching the current size, if any. */
+const markPreset = (root: HTMLElement) => {
+  for (const b of root.querySelectorAll<HTMLElement>('[data-preset]'))
+    b.classList.toggle('selected', width === height && Number(b.dataset.preset) === width)
 }
 
 /** Canvas resolution, size button and layout for the current width and height. */
@@ -1098,9 +1138,10 @@ const setColors = (n: number) => {
   paletteIndex = Math.min(paletteIndex, n - 1)
   updateColorsUI()
   if (importedImage) {
-    rerunPipeline(true)
-    if (inDialog) updateStitchControls()
-    else openImportDialog()
+    if (inDialog) {
+      rerunPipeline(true)
+      updateStitchControls()
+    } else openImportDialog(true)
   } else {
     cells = reduceColors(cells, threads, n)
     updateSelectedColor()
@@ -1139,14 +1180,19 @@ const knobInput = (k: Knob) =>
  * Paint a preview, fitting half the window's height (the two stages are stacked) and keeping the
  * pattern's shape on screen.
  */
-const paintPreview = (target: HTMLCanvasElement, rgba: ArrayLike<number>, w: number, h: number) => {
+const paintPreview = (
+  target: HTMLCanvasElement,
+  rgba: ArrayLike<number>,
+  w: number,
+  h: number,
+  ratio = width / (height * aspect)
+) => {
   target.width = w
   target.height = h
   const context = getContext(target)
   const image = context.createImageData(w, h)
   image.data.set(rgba)
   context.putImageData(image, 0, 0)
-  const ratio = width / (height * aspect)
   const boxH = Math.max(200, (window.innerHeight - 200) / 2)
   const cssW = Math.min(380, boxH * ratio)
   target.style.width = `${cssW}px`
@@ -1157,8 +1203,18 @@ const paintPreview = (target: HTMLCanvasElement, rgba: ArrayLike<number>, w: num
 const renderImportPreview = () => {
   const held = importedImage
   if (!held) return
-  const { rgba, W, H } = pipelineImage(held, width, height, previewStep ?? undefined)
-  paintPreview(stepPreview, rgba, W, H)
+  const { rgba, W, H, box } = pipelineImage(held, width, height, previewStep ?? undefined)
+  if (held.pixelated) paintPreview(stepPreview, rgba, W, H)
+  else {
+    // the picture as it is, with what the pattern's shape leaves out dimmed
+    paintPreview(stepPreview, rgba, W, H, W / H)
+    const context = getContext(stepPreview)
+    context.fillStyle = 'rgba(0, 0, 0, 0.6)'
+    context.fillRect(0, 0, W, box.y)
+    context.fillRect(0, box.y + box.h, W, H - box.y - box.h)
+    context.fillRect(0, box.y, box.x, box.h)
+    context.fillRect(box.x + box.w, box.y, W - box.x - box.w, box.h)
+  }
   previewLabel.innerText = previewStep ? `After “${IMAGE_STEP_INFO[previewStep].label}”` : 'After all the steps that are on'
   for (const li of stepList.children as HTMLCollectionOf<HTMLElement>)
     li.classList.toggle('previewing', li.dataset.step === previewStep)
@@ -1207,6 +1263,10 @@ const buildStepList = () => {
 /** Stage 2 controls: colors, where the yarns come from, cleanup. */
 const buildStitchControls = () => {
   stitchControls.innerHTML = `
+    <div class="field" title="Pattern size in stitches"><span class="name">Size</span><span class="size">
+      <input type="number" data-size="width" min="${MIN_SIZE}" max="${MAX_WIDTH}" /> ×
+      <input type="number" data-size="height" min="${MIN_SIZE}" max="${MAX_HEIGHT}" />
+    </span><span class="choices presets">${presetButtons()}</span></div>
     <div class="field"><span class="name">Colors</span><span class="choices">${[2, 3, 4]
       .map((n) => `<button data-colors="${n}">${n}</button>`)
       .join('')}</span></div>
@@ -1255,6 +1315,21 @@ const updateStitchControls = () => {
   for (const b of stitchControls.querySelectorAll<HTMLElement>('[data-yarns]'))
     b.classList.toggle('selected', b.dataset.yarns === held.settings.yarns)
   updateKnob(stitchControls, CLEANUP_KNOB, held.settings)
+  for (const input of stitchControls.querySelectorAll<HTMLInputElement>('[data-size]'))
+    input.value = `${input.dataset.size === 'width' ? width : height}`
+  markPreset(stitchControls)
+}
+
+/** Size changed in the dialog: rerun at the new size; the canvas follows on Done. */
+const setImportSize = (w: number, h: number) => {
+  w = clamp(Math.round(w) || width, MIN_SIZE, MAX_WIDTH)
+  h = clamp(Math.round(h) || height, MIN_SIZE, MAX_HEIGHT)
+  if (w !== width || h !== height) {
+    width = w
+    height = h
+    rerunPipeline(false)
+  }
+  updateStitchControls()
 }
 
 const updateImportControls = () => {
@@ -1262,10 +1337,16 @@ const updateImportControls = () => {
   updateStitchControls()
 }
 
-const openImportDialog = () => {
+/** Open the dialog; with `rerun`, run the pipeline first (a new palette) for its previews. */
+const openImportDialog = (rerun = false) => {
   previewStep = null
   closeThreadPicker()
   importModal.hidden = false
+  if (rerun) {
+    const held = importedImage!
+    cells = pipelineCells(held, width, height, true).cells
+    threads = yarnsFor(held)
+  }
   buildStepList()
   buildStitchControls()
   renderImportPreview()
@@ -1279,6 +1360,8 @@ const closeImportDialog = () => {
 const finishImport = () => {
   if (importedImage?.settings.yarns === 'picture') threads.slice(0, colors).forEach(addYarn)
   closeImportDialog()
+  showSize()
+  showPattern()
 }
 
 /** Take back the import (or the change that opened the dialog). */
@@ -1358,12 +1441,8 @@ const useExactColor = (slot: number) => {
   threads = pickThread(threads, slot, m.exact)
 }
 
-const afterMatchChange = () => {
-  renderImportPreview()
-  updateSelectedColor()
-  render()
-  saveState()
-}
+/** A yarn picked in the dialog: only its previews change until Done. */
+const afterMatchChange = () => renderImportPreview()
 
 /** Move a slot to another position: same image, different slot numbers (what the machine gets). */
 const reorderSlot = (from: number, to: number) => {
@@ -1493,6 +1572,7 @@ const setCropBounds = () => {
 }
 
 const showSizeValues = () => {
+  markPreset(sizePresets)
   widthRange.value = widthNumber.value = `${width}`
   heightRange.value = heightNumber.value = `${height}`
   aspectRange.value = aspectNumber.value = `${aspect}`
@@ -1700,8 +1780,18 @@ const init = () => {
     renderImportPreview()
   })
   setupStepDrag()
+  // size: on Enter, blur or the arrows (typing digit by digit would rerun at every partial number)
+  stitchControls.addEventListener('change', (e) => {
+    const input = e.target as HTMLInputElement
+    if (!input.dataset.size) return
+    const value = Number(input.value)
+    if (input.dataset.size === 'width') setImportSize(value, height)
+    else setImportSize(width, value)
+  })
   stitchControls.addEventListener('click', (e) => {
     const target = e.target as HTMLElement
+    const preset = target.closest<HTMLElement>('[data-preset]')
+    if (preset) setImportSize(Number(preset.dataset.preset), Number(preset.dataset.preset))
     const count = target.closest<HTMLElement>('[data-colors]')
     if (count) setColors(Number(count.dataset.colors))
     const yarns = target.closest<HTMLElement>('[data-yarns]')?.dataset.yarns as 'picture' | 'catalog' | undefined
@@ -1843,13 +1933,22 @@ const init = () => {
     else openSizePane()
   })
   sizePane.addEventListener('click', (e) => e.stopPropagation())
+  sizePresets.innerHTML = presetButtons()
+  sizePresets.addEventListener('click', (e) => {
+    const n = Number((e.target as HTMLElement).closest<HTMLElement>('[data-preset]')?.dataset.preset)
+    if (!n) return
+    previewSize(n, n)
+    showSizeValues()
+  })
   widthRange.addEventListener('input', () => {
     previewSize(Number(widthRange.value), height)
     widthNumber.value = `${width}`
+    markPreset(sizePresets)
   })
   heightRange.addEventListener('input', () => {
     previewSize(width, Number(heightRange.value))
     heightNumber.value = `${height}`
+    markPreset(sizePresets)
   })
   widthNumber.addEventListener('change', () => {
     previewSize(Number(widthNumber.value), height)
