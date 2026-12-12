@@ -1166,6 +1166,9 @@ const stepPreview = $<HTMLCanvasElement>('stepPreview')
 const previewLabel = $('previewLabel')
 const stitchLabel = $('stitchLabel')
 const stepList = $('stepList')
+const viewList = $('viewList')
+const viewSummary = $('viewSummary')
+const imageControls = $('imageControls')
 const stitchControls = $('stitchControls')
 const matchRows = $('matchRows')
 const matchAddAllBtn = $<HTMLButtonElement>('matchAddAllBtn')
@@ -1226,7 +1229,8 @@ const renderImportPreview = () => {
         ? `After “${IMAGE_STEP_INFO[previewStep].label}”`
         : 'After all the steps that are on · drag to pan, scroll to zoom'
   for (const li of stepList.children as HTMLCollectionOf<HTMLElement>)
-    li.classList.toggle('previewing', previewStep === 'view' ? !!li.dataset.view : li.dataset.step === previewStep)
+    li.classList.toggle('previewing', li.dataset.step === previewStep)
+  imageControls.querySelector('.viewGroup > summary')!.classList.toggle('previewing', previewStep === 'view')
   paintPreview(importPreview, toRgba(cells, threads), width, height)
   stitchLabel.innerText = `${width} × ${height} stitches, ${colors} colors`
   renderMatchRows()
@@ -1257,20 +1261,21 @@ const renderMatchRows = () => {
   matchAddAllBtn.disabled = !matches.some((m) => m.exact && m.distance >= SAME_COLOR)
 }
 
-/** Stage 1 rows: the view (fixed, always on), then the image steps in their order, each with a drag handle. */
+/** Stage 1 rows: the view (fixed, always on, in its collapsible group), then the image steps in their order, each with a drag handle. */
 const buildStepList = () => {
   const held = importedImage!
   const eye = (id: string, title: string) =>
     `<button class="eye" data-eye="${id}" title="${title}"><i class="las la-eye"></i></button>`
   const viewRows = VIEW_INFO.map(
     (k) =>
-      `<li data-view="${k.key}" title="${k.hint}"><span class="handle fixed"></span>${eye('view', 'Preview before the steps')}<span class="name"><span class="box"></span>${k.label}</span><span class="control"><input type="range" data-view-knob="${k.key}" min="${k.min}" max="${k.max}" step="${k.step}" /><span class="value"></span></span><span class="note"><button class="reset" data-reset="${k.key}" title="Reset"><i class="las la-undo"></i></button></span></li>`
+      `<li data-view="${k.key}" title="${k.hint}"><span class="handle fixed"></span><span class="eyeSpace"></span><span class="name">${k.label}</span><span class="control"><input type="range" data-view-knob="${k.key}" min="${k.min}" max="${k.max}" step="${k.step}" /><span class="value"></span></span><span class="note"><button class="reset" data-reset="${k.key}" title="Reset"><i class="las la-undo"></i></button></span></li>`
   )
   const stepRow = (id: ImageStepId) => {
     const info = IMAGE_STEP_INFO[id]
     return `<li data-step="${id}" title="${info.hint}"><span class="handle" title="Drag to reorder"><i class="las la-grip-lines"></i></span>${eye(id, 'Preview after this step')}<label class="name"><input type="checkbox" data-toggle="${id}" /> ${info.label}</label><span class="control">${knobInput(info.knob)}</span><span class="note"></span></li>`
   }
-  stepList.innerHTML = [...viewRows, ...validOrder(held.settings.order).map(stepRow)].join('')
+  viewList.innerHTML = viewRows.join('')
+  stepList.innerHTML = validOrder(held.settings.order).map(stepRow).join('')
   updateStepList()
 }
 
@@ -1279,7 +1284,7 @@ const updateViewRows = () => {
   const held = importedImage
   if (!held) return
   for (const k of VIEW_INFO) {
-    const li = stepList.querySelector<HTMLElement>(`[data-view="${k.key}"]`)
+    const li = viewList.querySelector<HTMLElement>(`[data-view="${k.key}"]`)
     if (!li) continue
     const value = held.view[k.key]
     li.querySelector<HTMLInputElement>('input')!.value = `${value}`
@@ -1287,6 +1292,9 @@ const updateViewRows = () => {
       k.key === 'rotate' ? `${Math.round(value)}°` : k.key === 'zoom' ? `${value.toFixed(2)}×` : value.toFixed(2)
     li.querySelector<HTMLButtonElement>('.reset')!.disabled = value === NO_VIEW[k.key]
   }
+  // the group's line, for when it's closed
+  const { zoom, rotate } = held.view
+  viewSummary.innerText = `${zoom.toFixed(2)}× · ${Math.round(rotate)}°`
 }
 
 /** The view changed (a slider, a drag or a scroll on the preview): redraw on the next frame. */
@@ -1355,12 +1363,14 @@ const buildStitchControls = () => {
     <div class="field"><span class="name">Colors</span><span class="choices">${[2, 3, 4]
       .map((n) => `<button data-colors="${n}">${n}</button>`)
       .join('')}</span></div>
-    <div class="field"><span class="name">Yarns</span><span class="choices">
+    <div class="field" title="Patches smaller than this many stitches take the color around them"><span class="name">Cleanup</span><span class="control">${knobInput(CLEANUP_KNOB)}</span></div>
+    <details class="group yarnGroup"><summary class="field" title="Show the yarn for each color"><span class="name">Yarns</span><span class="choices">
       <button data-yarns="picture" title="Each color exactly as in the picture">from the picture</button>
       <button data-yarns="catalog" title="The nearest yarn in your catalog for each color">from your catalog</button>
-    </span><span class="addAllSlot"></span></div>
-    <div class="field" title="Patches smaller than this many stitches take the color around them"><span class="name">Cleanup</span><span class="control">${knobInput(CLEANUP_KNOB)}</span></div>`
+    </span><span class="addAllSlot"></span></summary></details>`
   stitchControls.querySelector('.addAllSlot')!.append(matchAddAllBtn)
+  // the color rows fold into the Yarns group; its buttons stay in view
+  stitchControls.querySelector('.yarnGroup')!.append(matchRows)
   updateStitchControls()
 }
 
@@ -1873,8 +1883,10 @@ const init = () => {
     if (!id || !importedImage) return
     changeSettings(withStep(importedImage.settings, id, input.checked), true)
   })
-  stepList.addEventListener('click', (e) => {
+  imageControls.addEventListener('click', (e) => {
     const target = e.target as HTMLElement
+    // a button in a group's line: not a click on the line, which opens or closes the group
+    if (target.closest('summary button')) e.preventDefault()
     const reset = target.closest<HTMLElement>('[data-reset]')?.dataset.reset as keyof View | undefined
     if (reset && importedImage) changeView({ ...importedImage.view, [reset]: NO_VIEW[reset] })
     const eye = target.closest<HTMLElement>('[data-eye]')
@@ -1896,6 +1908,7 @@ const init = () => {
   })
   stitchControls.addEventListener('click', (e) => {
     const target = e.target as HTMLElement
+    if (target.closest('summary button')) e.preventDefault()
     const preset = target.closest<HTMLElement>('[data-preset]')
     if (preset) setImportSize(Number(preset.dataset.preset), Number(preset.dataset.preset))
     const count = target.closest<HTMLElement>('[data-colors]')

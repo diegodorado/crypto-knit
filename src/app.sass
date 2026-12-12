@@ -436,12 +436,6 @@ $status-height: 28px
     .controls
       flex: 1
       min-width: 0
-    h3
-      margin: 0 0 4px
-      font-size: 16px
-      font-weight: normal
-    .hint
-      margin: 0 0 8px
   .preview
     flex: none
     min-width: 240px
@@ -461,6 +455,44 @@ $status-height: 28px
     &.panning
       cursor: grabbing
       opacity: 0.8
+  // a collapsible group: its line (summary) stays in view, an arrow after the name
+  .group
+    > summary
+      list-style: none
+      cursor: pointer
+      user-select: none
+      &::-webkit-details-marker
+        display: none
+      .name::after
+        content: " ▸"
+        opacity: 0.6
+    &[open] > summary .name::after
+      content: " ▾"
+  .viewGroup > summary
+    display: flex
+    align-items: center
+    gap: 8px
+    height: 34px
+    font-size: 15px
+    .handle
+      flex: none
+      width: 18px
+    .eye
+      flex: none
+      width: 30px
+      height: 28px
+      padding: 0
+      font-size: 18px
+      border-color: #555
+    &.previewing
+      background: #222
+      .eye
+        background: #fafafa
+        color: #111
+    .value
+      margin-left: auto
+      font-size: 14px
+      opacity: 0.7
   .steps li
     display: flex
     align-items: center
@@ -474,6 +506,9 @@ $status-height: 28px
         color: #111
     &.off .control
       opacity: 0.4
+    .eyeSpace
+      flex: none
+      width: 30px
     .eye
       flex: none
       width: 30px
