@@ -424,6 +424,100 @@ $status-height: 28px
     padding: 12px 20px
     background: #111
     border-top: 1px solid #333
+  // Brother connect guide: numbered steps, the one to do now bright, the rest dimmed
+  .dialog.connect
+    width: min(560px, calc(100vw - 32px))
+    > .actions
+      position: sticky
+      bottom: -20px
+      margin: 16px -20px -20px
+      padding: 12px 20px
+      background: #111
+      border-top: 1px solid #333
+  ol.guide
+    counter-reset: step
+    list-style: none
+    margin: 0
+    padding: 0
+    > li
+      counter-increment: step
+      position: relative
+      padding: 10px 0 10px 40px
+      border-top: 1px solid #333
+      font-size: 15px
+      line-height: 1.45
+      &::before
+        content: counter(step)
+        position: absolute
+        left: 0
+        top: 9px
+        width: 26px
+        height: 26px
+        border: 1px solid currentColor
+        border-radius: 50%
+        text-align: center
+        line-height: 25px
+        font-size: 14px
+      &.todo
+        opacity: 0.45
+      &.done
+        opacity: 0.6
+        &::before
+          content: '✓'
+          color: #38ee88
+      &.current::before
+        background: #fafafa
+        color: #111
+      p
+        margin: 0 0 6px
+      .note
+        font-size: 14px
+        opacity: 0.75
+      .warn
+        color: #ffcc55
+        font-size: 14px
+      .do
+        display: flex
+        align-items: center
+        gap: 12px
+        margin: 4px 0 6px
+      .ok
+        color: #38ee88
+        font-size: 14px
+      .progress
+        height: 6px
+        margin: 6px 0 4px
+        border: 1px solid #555
+        span
+          display: block
+          height: 100%
+          background: #38ee88
+          transition: width 0.2s
+      ul.tracks
+        margin: 4px 0 0
+        li
+          margin: 4px 0
+  .keys
+    white-space: nowrap
+  kbd
+    display: inline-block
+    min-width: 18px
+    margin: 0 2px
+    padding: 1px 6px
+    border: 1px solid #fafafa
+    border-bottom-width: 3px
+    border-radius: 4px
+    font: 14px Inconsolata
+    text-align: center
+  #connectTrouble
+    p
+      margin: 4px 0
+    .error
+      color: #ff5555
+      opacity: 1
+    .trace code
+      font: inherit
+      opacity: 0.8
   // two stages stacked, each a preview beside its controls
   .stage
     display: flex

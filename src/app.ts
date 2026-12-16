@@ -35,6 +35,7 @@ import './app.sass'
 import { Passap } from './machines/passap.ts'
 import { Brother, BROTHER_MODELS } from './machines/brother.ts'
 import type { KnitPattern, Machine, StatusLevel } from './machines/types.ts'
+import { createConnectGuide } from './connect-guide.ts'
 import {
   DEFAULT_THREADS,
   DEFAULT_CATALOG,
@@ -760,7 +761,7 @@ const restore = (s: Snapshot) => {
 /** Undo (or redo); not while resizing or in the middle of a stroke. */
 const stepHistory = (redo: boolean) => {
   // not inside a dialog: the import dialog has its own Cancel
-  if (sizeStart || mouseDown || !clearModal.hidden || !importModal.hidden) return
+  if (sizeStart || mouseDown || !clearModal.hidden || !importModal.hidden || connectGuide.isOpen) return
   closeThreadPicker()
   const s = redo ? undoHistory.redo(snapshot()) : undoHistory.undo(snapshot())
   if (s) restore(s)
@@ -878,9 +879,12 @@ const EXPORT_ACTIONS: Record<string, () => void> = {
 const getPattern = (): KnitPattern => ({ width, height, indexes: cells.slice(), colors })
 
 const updateSerialBtn = () => {
-  serialBtn.dataset.tooltip = machine.connected
-    ? `Send pattern to ${machine.name}`
-    : `Connect ${machine.name}`
+  serialBtn.dataset.tooltip =
+    machine instanceof Brother
+      ? `Connect and send to ${machine.name}`
+      : machine.connected
+        ? `Send pattern to ${machine.name}`
+        : `Connect ${machine.name}`
   serialBtn.classList.toggle('connected', machine.connected)
   updateMachineInfo()
 }
@@ -902,7 +906,31 @@ const updatePatternInfo = () => {
   ].join(' · ')
 }
 
+// Brother: the plug button opens the step-by-step guide, which has Choose port and Send in it
+const connectGuide = createConnectGuide({
+  modal: $('connectModal'),
+  machines: machines.filter((m): m is Brother => m instanceof Brother),
+  getPattern,
+  async connect(m) {
+    if (!navigator.serial) return false
+    let port: SerialPort
+    try {
+      port = await navigator.serial.requestPort({ filters: (m as Machine).portFilters })
+    } catch {
+      return false // no port picked
+    }
+    await m.connect(port)
+    return true
+  },
+  changed: updateSerialBtn,
+})
+
 const onSerialClick = async () => {
+  if (machine instanceof Brother) {
+    closeThreadPicker()
+    connectGuide.open(machine)
+    return
+  }
   if (!navigator.serial) {
     alert(
       `Sólo funciona en chrome\n\nHabilita el puerto serie:\n\nchrome://flags/#enable-experimental-web-platform-features`
@@ -1948,6 +1976,10 @@ const init = () => {
       closeClearPrompt()
       return
     }
+    if (connectGuide.isOpen) {
+      connectGuide.close()
+      return
+    }
     if (!importModal.hidden) {
       cancelImport()
       return
@@ -2107,7 +2139,7 @@ const init = () => {
         stepHistory(e.code === 'KeyY' || e.shiftKey)
         return
       }
-      if (!importModal.hidden || !clearModal.hidden) return
+      if (!importModal.hidden || !clearModal.hidden || connectGuide.isOpen) return
       const digit = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code)
       if (digit !== -1 && digit < colors) changePaletteIndex(digit)
       else if (e.code === 'KeyP') setTool('pencil')

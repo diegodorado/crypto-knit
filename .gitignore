@@ -6,3 +6,6 @@ dist
 
 # local reference material, not committed
 data/
+
+# machine memories pulled by yarn brother:pull
+pulls/

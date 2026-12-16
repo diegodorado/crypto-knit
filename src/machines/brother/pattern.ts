@@ -118,3 +118,107 @@ export function buildTracks(model: Model, p: Pattern): Track[] {
 }
 
 export const isTrackData = (model: Model, data: Uint8Array) => data.length === trackSize(model)
+
+// ---- reading back (what the knitting machine sees) ----
+
+/** Bytes a pattern takes in the track: stitch nibbles (rows padded to 4), then memo nibbles. */
+export const patternBytes = (rows: number, stitches: number) =>
+  Math.ceil((rows * Math.ceil(stitches / 4)) / 2) + Math.ceil(rows / 2)
+
+/** Inverse of encodeRows: the rows of an encoded blob, top row first, and their memo digits. */
+export function decodeRows(data: Uint8Array, rows: number, stitches: number): Pattern {
+  const rowBits = Math.ceil(stitches / 4) * 4
+  const stitchBytes = Math.ceil((rows * rowBits) / 8)
+  if (data.length !== stitchBytes + Math.ceil(rows / 2)) {
+    throw new Error(`${data.length} bytes is not a ${stitches} × ${rows} pattern`)
+  }
+  const bit = (i: number) => (data[i >> 3] >> (7 - (i & 7))) & 1
+  const lead = stitchBytes * 8 - rows * rowBits
+  const out = new Uint8Array(rows * stitches)
+  for (let r = 0; r < rows; r++) {
+    const start = lead + r * rowBits + (rowBits - stitches)
+    for (let x = 0; x < stitches; x++) out[r * stitches + x] = bit(start + x)
+  }
+  // memo nibbles, high first, left-padded to an even count
+  const memo: number[] = []
+  const skip = rows % 2
+  for (let i = skip; i < rows + skip; i++) {
+    const b = data[stitchBytes + (i >> 1)]
+    memo.push(i % 2 ? b & 0x0f : b >> 4)
+  }
+  return { width: stitches, height: rows, stitches: out, memo }
+}
+
+/** Every pattern stored in a track, as the machine would read it. */
+export function readTrack(t: Track): (Pattern & { number: number })[] {
+  return t.entries().map((e) => {
+    const len = patternBytes(e.rows, e.stitches)
+    return { ...decodeRows(t.getBytes(-(e.offset + len), len), e.rows, e.stitches), number: e.number }
+  })
+}
+
+/**
+ * The whole pattern back from its tracks (tracks[0] = track 1 = the bottom of the pattern), with
+ * DOUBLE LENGTH as the tracks have it. Throws if a track does not hold exactly one pattern.
+ */
+export function joinTracks(tracks: Track[]): Pattern {
+  const parts = tracks.map((t, i) => {
+    const ps = readTrack(t)
+    if (ps.length !== 1) throw new Error(`Track ${i + 1} holds ${ps.length} patterns, not 1`)
+    return ps[0]
+  })
+  const width = parts[0]?.width ?? 0
+  if (parts.some((p) => p.width !== width)) throw new Error('Tracks have different widths')
+  const top = parts.slice().reverse()
+  const height = top.reduce((h, p) => h + p.height, 0)
+  const stitches = new Uint8Array(width * height)
+  const memo: number[] = []
+  let row = 0
+  for (const p of top) {
+    stitches.set(p.stitches, row * width)
+    memo.push(...Array.from(p.memo!))
+    row += p.height
+  }
+  const doubleLength = tracks.every((t) => t.variation('DOUBLE LENGTH'))
+  return { width, height, stitches, memo, doubleLength }
+}
+
+/** Inverse of fromSlots: the palette slot per cell, top row first. */
+export function toSlots(p: Pattern, colors: number): Uint8Array {
+  if (colors === 2) return Uint8Array.from(p.stitches)
+  if (p.height % colors) throw new Error(`${p.height} rows is not a whole number of ${colors}-color rows`)
+  const rows = p.height / colors
+  const slots = new Uint8Array(p.width * rows)
+  for (let r = 0; r < rows; r++) {
+    for (let pass = 0; pass < colors; pass++) {
+      const k = r * colors + pass
+      const color = (p.memo?.[k] ?? 0) - 1
+      if (color !== colors - 1 - pass) throw new Error(`Row ${k}: memo ${color + 1}, expected ${colors - pass}`)
+      for (let x = 0; x < p.width; x++) {
+        if (!p.stitches[k * p.width + x]) continue
+        const i = r * p.width + x
+        if (slots[i]) throw new Error(`Stitch ${x} of row ${r} selected for two colors`)
+        slots[i] = color
+      }
+    }
+  }
+  return slots
+}
+
+/**
+ * Read the tracks back and check they hold exactly this pattern (what Brother.send serves):
+ * a bad floppy image is caught here, before the knitting machine ever loads it.
+ */
+export function verifyTracks(tracks: Track[], p: Pattern): void {
+  const back = joinTracks(tracks)
+  const same =
+    back.width === p.width &&
+    back.height === p.height &&
+    back.stitches.every((s, i) => s === (p.stitches[i] ? 1 : 0)) &&
+    Array.from(back.memo!).every((m, i) => m === (p.memo?.[i] ?? 0)) &&
+    back.doubleLength === !!p.doubleLength
+  if (!same) throw new Error('Floppy image check failed: the tracks do not read back as the pattern')
+  for (const t of tracks) {
+    if (t.freeBytes() < 0) throw new Error('Floppy image check failed: track overflows')
+  }
+}

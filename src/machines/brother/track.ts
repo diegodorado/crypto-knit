@@ -157,6 +157,10 @@ export class Track extends Memory {
     this.setBytes(LOC_VARIATIONS, [on ? b | mask : b & ~mask])
   }
 
+  variation(name: Variation): boolean {
+    return !!(this.getBytes(LOC_VARIATIONS, 1)[0] & (1 << VARIATIONS.indexOf(name)))
+  }
+
   sector(sectorNumber: number): Uint8Array {
     const loc = (sectorNumber % sectorsPerTrack(this.model)) * SECTOR_SIZE
     return this.data.slice(loc, loc + SECTOR_SIZE)

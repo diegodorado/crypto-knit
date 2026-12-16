@@ -34,8 +34,8 @@ export interface FddEvents {
   command?(command: string, sector: number): void
   progress?(track: number, sectorsSent: number, sectorsTotal: number): void
   trackLoaded?(track: number): void
-  /** The KM wrote a full track (saved its memory to "disk"). */
-  trackReceived?(data: Uint8Array): void
+  /** The KM wrote every sector of a track (saved its memory to "disk"). */
+  trackReceived?(data: Uint8Array, track: number): void
   /** Wrong model detected; tracks were cleared. */
   wrongModel?(): void
 }
@@ -48,7 +48,12 @@ export class FloppyEmulator {
   private current: Track | null = null
   private lastCmds = ''
   private count = 0
-  private written: number[] = []
+  /** Sectors the KM is writing (saving its memory), by track. */
+  private written = new Map<number, { data: Uint8Array; got: Set<number> }>()
+  /** Off when we don't know what the KM will send (pulling its memory), so nothing is refused. */
+  detectWrongModel = true
+  /** With no pattern loaded, read sectors as zeros (a blank floppy, as PDDemulate's) instead of ERROR. */
+  blankDisk = false
 
   constructor(
     private link: ByteLink,
@@ -169,14 +174,16 @@ export class FloppyEmulator {
       (m === 'KH-970' && sector === 0) ||
       (m === 'KH-965i' && (sector === 1 || sector === 2)) ||
       ((m === 'KH-940' || m === 'KH-950i') && (sector === 31 || sector === 63))
-    if (wrong) this.wrongModel()
+    if (wrong && this.detectWrongModel) this.wrongModel()
     if (latin1(await this.link.read(1)) === '\r') await this.sendId(trackNumber(m, sector))
   }
 
   private async handleSorB(cmd: string): Promise<void> {
     if (cmd === 'S' && (this.model === 'KH-965i' || this.model === 'KH-970')) {
-      await this.send(ERROR)
-      this.wrongModel()
+      if (this.detectWrongModel) {
+        await this.send(ERROR)
+        this.wrongModel()
+      }
     }
     await this.send(OK)
     const id = await this.link.read(12)
@@ -191,6 +198,11 @@ export class FloppyEmulator {
 
   private async handleR(sector: number): Promise<void> {
     const track = trackNumber(this.model, sector)
+    if (this.blankDisk && !this.tracks.length) {
+      await this.send(OK)
+      if (latin1(await this.link.read(1)) === '\r') await this.send(new Uint8Array(SECTOR_SIZE))
+      return
+    }
     if (track < 1 || track > this.tracks.length) {
       this.log('error', this.tracks.length ? `Track ${track} is not available.` : 'No pattern available.')
       await this.send(ERROR)
@@ -225,9 +237,12 @@ export class FloppyEmulator {
 
   private async handleW(sector: number): Promise<void> {
     await this.send(OK)
-    if (sector === 0) {
-      this.log('info', 'Reading sectors from knitting machine ...')
-      this.written = []
+    const spt = sectorsPerTrack(this.model)
+    const track = trackNumber(this.model, sector)
+    // a track starts over when its first sector comes again
+    if (sector % spt === 0 || !this.written.has(track)) {
+      this.log('info', `Receiving track ${track} from the knitting machine ...`)
+      this.written.set(track, { data: new Uint8Array(spt * SECTOR_SIZE), got: new Set() })
     }
     // the KM needs ~1.1 s to send a sector at 9600 baud; wait on gaps, not total time
     const data = await this.link.read(SECTOR_SIZE)
@@ -235,11 +250,15 @@ export class FloppyEmulator {
       await this.send(ERROR)
       throw new FddError(`Sector ${sector}: received ${data.length} of ${SECTOR_SIZE} bytes`)
     }
-    this.written.push(...data)
+    const w = this.written.get(track)!
+    w.data.set(data, (sector % spt) * SECTOR_SIZE)
+    w.got.add(sector % spt)
     await this.send(OK)
-    if (sector === sectorsPerTrack(this.model) - 1) {
-      this.log('info', `${this.written.length / SECTOR_SIZE} sectors received`)
-      this.events.trackReceived?.(Uint8Array.from(this.written))
+    this.events.progress?.(track, w.got.size, spt)
+    if (w.got.size === spt) {
+      this.log('info', `Track ${track}: all ${spt} sectors received`)
+      this.written.delete(track)
+      this.events.trackReceived?.(w.data, track)
     }
   }
 
