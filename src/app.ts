@@ -1,4 +1,4 @@
-import knitShader from './knit.frag?raw'
+import { KnitRenderer } from './knit-render.ts'
 import { type Hsv, hexToHsv, hsvToHex, rgbToOklab } from './color.ts'
 import { type GalleryImage, loadGallery } from './gallery.ts'
 import { type Box, keepAround, personIsYarn, portraitPalette } from './portrait.ts'
@@ -35,8 +35,8 @@ import './app.sass'
 import { Passap } from './machines/passap.ts'
 import { Brother, BROTHER_MODELS } from './machines/brother.ts'
 import type { KnitPattern, Machine, StatusLevel } from './machines/types.ts'
-import { createConnectGuide } from './connect-guide.ts'
-import { createMemoryView } from './memory-view.ts'
+import { createMachinePage } from './machine-page.ts'
+import { findInMemory, syncToDraft } from './brother-draft.ts'
 import {
   DEFAULT_THREADS,
   DEFAULT_CATALOG,
@@ -100,10 +100,11 @@ const glslCanvas = $<HTMLCanvasElement>('glslCanvas')
 const cursor = $('cursor')
 const ctx = getContext(canvas)
 
-// preserveDrawingBuffer lets the export read back the rendered frame
-const glslViewer = new GlslCanvas(glslCanvas, { preserveDrawingBuffer: true })
+// the knitted look over the drawing canvas
+const knitView = new KnitRenderer(glslCanvas)
 const filepicker = $<HTMLInputElement>('filepicker')
 const serialBtn = $('serialBtn')
+const importViewBtn = $('importViewBtn')
 const exportBtn = $('exportBtn')
 const exportMenu = $<HTMLUListElement>('exportMenu')
 const paletteBtns = [
@@ -134,8 +135,6 @@ const aspectRange = $<HTMLInputElement>('aspectRange')
 const aspectNumber = $<HTMLInputElement>('aspectNumber')
 const sizeOkBtn = $('sizeOkBtn')
 const sizeCancelBtn = $('sizeCancelBtn')
-const machineBtn = $('machineBtn')
-const machineMenu = $<HTMLUListElement>('machineMenu')
 const statusEl = $('status')
 const patternInfo = $('patternInfo')
 const machineInfo = $('machineInfo')
@@ -205,9 +204,7 @@ const drawPattern = (context: CanvasRenderingContext2D, shown = shownThreads()) 
   context.putImageData(image, 0, 0)
 }
 
-const updateTextureUniform = () => {
-  glslViewer.setUniform('u_tex0', canvas.toDataURL())
-}
+const updateTextureUniform = () => knitView.draw(canvas)
 
 /** Redraw the canvas (and the knit preview) from the pattern. */
 const render = () => {
@@ -511,8 +508,60 @@ const pipelineCells = (held: Held, w: number, h: number, repalette: boolean) => 
   const person =
     alpha && personIsYarn(colors) ? Uint8Array.from({ length: w * h }, (_, i) => +(alpha[i * 4 + 3] >= 128)) : undefined
   const raw = cellsFromImage(small, held.colors, person)
+  // outside the picture (a negative crop, or zoomed out past its edges): the yarn most used
+  // along the picture's edge, so its background carries on
+  const inside = coverage(held, view, W, H, box, w, h)
+  if (inside) {
+    const fill = edgeYarn(raw, inside, w, h)
+    raw.forEach((_, i) => inside[i] || (raw[i] = fill))
+  }
   const keep = features.length ? keepAround(features, w, h) : undefined
   return { raw, cells: cleanup(raw, w, h, s.cleanup, keep) }
+}
+
+/** A plain opaque canvas, drawn in place of the picture to see what it covers. */
+const solid = (() => {
+  let c: HTMLCanvasElement | null = null
+  return () => {
+    if (!c) {
+      c = document.createElement('canvas')
+      c.width = c.height = 1
+      const ctx = getContext(c)
+      ctx.fillStyle = '#000'
+      ctx.fillRect(0, 0, 1, 1)
+    }
+    return c
+  }
+})()
+
+/**
+ * Which stitches the picture covers (at least half), or null if it covers them all: the
+ * picture's area rasterized like the picture itself, then resampled to the pattern.
+ */
+const coverage = (held: Held, view: Affine, W: number, H: number, box: Box, w: number, h: number) => {
+  const [iw, ih] = imageSize(held.image)
+  const a = rasterizeView(solid(), iw, ih, view, W, H, true, null)
+  const same = box.w === w && box.h === h && box.x === 0 && box.y === 0
+  const small = same ? a : resampleArea(a, W, H, box, w, h)
+  const inside = Uint8Array.from({ length: w * h }, (_, i) => +(small[i * 4 + 3] >= 128))
+  return inside.every(Boolean) ? null : inside
+}
+
+/** The slot most used by the covered stitches next to an uncovered one (0 if there are none). */
+const edgeYarn = (cells: Uint8Array, inside: Uint8Array, w: number, h: number) => {
+  const count = new Map<number, number>()
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x
+      if (!inside[i]) continue
+      const edge =
+        (x > 0 && !inside[i - 1]) || (x < w - 1 && !inside[i + 1]) || (y > 0 && !inside[i - w]) || (y < h - 1 && !inside[i + w])
+      if (edge) count.set(cells[i], (count.get(cells[i]) ?? 0) + 1)
+    }
+  let best = 0
+  let most = 0
+  for (const [slot, n] of count) if (n > most) [best, most] = [slot, n]
+  return best
 }
 
 /**
@@ -607,6 +656,7 @@ const importImage = (src: string, name: string, done?: () => void, pixelated = f
   img.crossOrigin = 'anonymous'
   img.onload = () => {
     checkpoint()
+    editing = null
     importedImage = { image: img, colors: [], crop: { ...NO_CROP }, view: { ...NO_VIEW }, pixelated, settings: loadSettings(pixelated), detection: null }
     done?.()
     openImportDialog(true)
@@ -717,6 +767,8 @@ interface Snapshot {
   threads: string[]
   colors: number
   held: typeof importedImage
+  /** The memory pattern number the canvas was (Brother), so undo puts it back as that one. */
+  editing: number | null
 }
 
 const undoHistory = new History<Snapshot>()
@@ -737,6 +789,7 @@ const snapshot = (): Snapshot => ({
   threads: [...threads],
   colors,
   held: copyHeld(importedImage),
+  editing,
 })
 
 /** Remember the current state as an undo step, before a change. */
@@ -750,6 +803,7 @@ const restore = (s: Snapshot) => {
   cells = s.cells.slice()
   threads = [...s.threads]
   importedImage = copyHeld(s.held)
+  editing = s.editing
   paletteIndex = Math.min(paletteIndex, colors - 1)
   if (previewThreads) previewThreads = null
   showSize()
@@ -762,7 +816,7 @@ const restore = (s: Snapshot) => {
 /** Undo (or redo); not while resizing or in the middle of a stroke. */
 const stepHistory = (redo: boolean) => {
   // not inside a dialog: the import dialog has its own Cancel
-  if (sizeStart || mouseDown || !clearModal.hidden || !importModal.hidden || connectGuide.isOpen || memoryView.isOpen) return
+  if (sizeStart || mouseDown || !clearModal.hidden || view !== 'draw') return
   closeThreadPicker()
   const s = redo ? undoHistory.redo(snapshot()) : undoHistory.undo(snapshot())
   if (s) restore(s)
@@ -809,7 +863,35 @@ let saveId: ReturnType<typeof setTimeout> | undefined
 
 const saveState = () => {
   clearTimeout(saveId)
-  saveId = setTimeout(saveStateNow, 500)
+  saveId = setTimeout(() => {
+    saveStateNow()
+    syncDraft()
+  }, 500)
+}
+
+// ---- Brother: the canvas is one numbered pattern of the memory draft (see brother-draft.ts) ----
+
+/** The number the canvas is in the memory draft; null if it isn't in it (added on the next change). */
+let editing: number | null = null
+/** Why the canvas's last change couldn't go into the draft, if it couldn't. */
+let syncError: string | null = null
+
+/** A change to the canvas: into the draft, as its number (or a new one). */
+const syncDraft = () => {
+  if (!(machine instanceof Brother) || !importModal.hidden) return
+  const r = syncToDraft(machine, getPattern(), editing)
+  editing = r.number
+  syncError = r.error ?? null
+  machinePage.synced(machine, syncError)
+  updateMachineInfo()
+}
+
+/** Which memory pattern the canvas is, by its stitches (on load, a machine change, a pull). */
+const bindCanvas = () => {
+  editing = machine instanceof Brother ? findInMemory(machine, getPattern()) : null
+  syncError = null
+  updateMachineInfo()
+  machinePage.refresh()
 }
 
 const saveStateNow = async () => {
@@ -880,19 +962,23 @@ const EXPORT_ACTIONS: Record<string, () => void> = {
 const getPattern = (): KnitPattern => ({ width, height, indexes: cells.slice(), colors, threads: threads.slice(0, colors), aspect })
 
 const updateSerialBtn = () => {
-  serialBtn.dataset.tooltip =
-    machine instanceof Brother
-      ? `Connect and send to ${machine.name}`
-      : machine.connected
-        ? `Send pattern to ${machine.name}`
-        : `Connect ${machine.name}`
-  serialBtn.classList.toggle('connected', machine.connected)
+  serialBtn.dataset.tooltip = `Machine: ${machine.name}${machine.connected ? ' (connected)' : ''}`
+  machinePage.refresh()
+  updateViewButtons()
   updateMachineInfo()
 }
 
-/** Status bar, right side: the machine and whether it's connected. */
+/** Status bar, right side: the pattern number on the canvas (Brother), the machine, connected or not. */
 const updateMachineInfo = () => {
-  machineInfo.innerHTML = `${machine.name} · ${
+  const number =
+    machine instanceof Brother
+      ? syncError
+        ? `<span class="warn" title="${syncError.replace(/"/g, '&quot;')}">${editing ?? 'new'}: doesn't fit</span> · `
+        : editing !== null
+          ? `<span title="The canvas is this pattern of the memory">${editing}</span> · `
+          : `<span title="Added to the memory on the next change">not in memory</span> · `
+      : ''
+  machineInfo.innerHTML = `${number}${machine.name} · ${
     machine.connected ? '<span class="connected">connected</span>' : 'not connected'
   }`
 }
@@ -907,12 +993,12 @@ const updatePatternInfo = () => {
   ].join(' · ')
 }
 
-/** Ask for a serial port and connect a Brother to it; false if no port was picked. */
-const connectBrother = async (m: Brother) => {
+/** Ask for a serial port and connect the machine to it; false if no port was picked. */
+const connectMachine = async (m: Machine) => {
   if (!navigator.serial) return false
   let port: SerialPort
   try {
-    port = await navigator.serial.requestPort({ filters: (m as Machine).portFilters })
+    port = await navigator.serial.requestPort({ filters: m.portFilters })
   } catch {
     return false // no port picked
   }
@@ -922,58 +1008,45 @@ const connectBrother = async (m: Brother) => {
 
 const brothers = machines.filter((m): m is Brother => m instanceof Brother)
 
-// what is in the machine: pulled from it, previewed with the yarns it was sent with
-const memoryView = createMemoryView({
-  modal: $('memoryModal'),
-  machines: brothers,
-  connect: connectBrother,
-  openInEditor(p, label) {
+// the machine page: connection, what is in the machine, what goes to it
+const machinePage = createMachinePage({
+  modal: $('machineModal'),
+  machines,
+  getPattern,
+  connect: connectMachine,
+  editing: () => editing,
+  setEditing(n) {
+    editing = n
+    syncError = null
+    updateMachineInfo()
+  },
+  flush() {
+    if (saveId === undefined) return
+    clearTimeout(saveId)
+    saveId = undefined
+    saveStateNow()
+    syncDraft()
+  },
+  openInEditor(p, label, number) {
     checkpoint()
-    restore({ ...p, held: null })
-    setStatus(`Opened ${label}`)
+    restore({ ...p, held: null, editing: number })
+    setView('draw')
+    setStatus(`Editing ${label}`)
+  },
+  newPattern() {
+    checkpoint()
+    editing = null
+    importedImage = null
+    cells = new Uint8Array(width * height)
+    setView('draw')
+    showPattern()
+    setStatus(`New pattern: ${width} × ${height}, ${colors} colors (added to the memory on your first stroke)`)
   },
   changed: updateSerialBtn,
+  closed: () => viewClosed('machine'),
 })
 
-// Brother: the plug button opens the step-by-step guide, which has Choose port and Send in it
-const connectGuide = createConnectGuide({
-  modal: $('connectModal'),
-  machines: brothers,
-  getPattern,
-  connect: connectBrother,
-  changed: updateSerialBtn,
-  openMemory: (m) => memoryView.open(m),
-})
-
-const onSerialClick = async () => {
-  if (machine instanceof Brother) {
-    closeThreadPicker()
-    connectGuide.open(machine)
-    return
-  }
-  if (!navigator.serial) {
-    alert(
-      `Sólo funciona en chrome\n\nHabilita el puerto serie:\n\nchrome://flags/#enable-experimental-web-platform-features`
-    )
-    return
-  }
-
-  try {
-    if (machine.connected) {
-      await machine.send(getPattern())
-    } else {
-      // request the serial port
-      const port = await navigator.serial.requestPort({
-        filters: machine.portFilters,
-      })
-      await machine.connect(port)
-    }
-  } catch (e) {
-    console.log(e)
-    setStatus(e instanceof Error ? e.message : String(e), 'error')
-  }
-  updateSerialBtn()
-}
+const onSerialClick = () => setView('machine')
 
 const tryConnectSerial = async () => {
   const ports = await navigator.serial.getPorts()
@@ -991,18 +1064,10 @@ const tryConnectSerial = async () => {
   updateSerialBtn()
 }
 
+/** The machine pickers in the machine page's views show the machine. */
 const updateMachineUI = () => {
-  machineBtn.dataset.tooltip = `Machine: ${machine.name}`
+  for (const pick of document.querySelectorAll<HTMLSelectElement>('select.machinePick')) pick.value = machine.id
   updateMachineInfo()
-  for (const li of machineMenu.children) {
-    li.classList.toggle('selected', (li as HTMLElement).dataset.id === machine.id)
-  }
-}
-
-const toggleMachineMenu = (open = machineMenu.hidden) => {
-  machineMenu.hidden = !open
-  machineBtn.classList.toggle('open', open)
-  if (open) machineMenu.style.top = `${machineBtn.offsetTop}px`
 }
 
 const changeMachine = async (id: string) => {
@@ -1010,8 +1075,11 @@ const changeMachine = async (id: string) => {
   machine = findMachine(id) ?? machines[0]
   localStorage.setItem('machine', machine.id)
   updateMachineUI()
+  bindCanvas()
   setStatus(`${machine.name} selected`)
   updateSerialBtn()
+  // on the machine page: it shows the new machine
+  if (view === 'machine') machinePage.open(machine)
   // reopen the previously allowed port with the new machine's settings
   if (navigator.serial) await tryConnectSerial()
 }
@@ -1254,6 +1322,21 @@ const paintPreview = (
   target.style.height = `${cssW / ratio}px`
 }
 
+/** The stitches knitted, as on the drawing canvas (same shader), at the preview's size. */
+const importKnit = new KnitRenderer(importPreview)
+const importPattern = document.createElement('canvas')
+const paintKnitPreview = () => {
+  importPattern.width = width
+  importPattern.height = height
+  drawPattern(getContext(importPattern), threads)
+  const ratio = width / (height * aspect)
+  const boxH = Math.max(200, (window.innerHeight - 200) / 2)
+  const cssW = Math.min(380, boxH * ratio)
+  importPreview.style.width = `${cssW}px`
+  importPreview.style.height = `${cssW / ratio}px`
+  importKnit.draw(importPattern, cssW, cssW / ratio)
+}
+
 /** Both previews: the image after the previewed step (or all of them), and the final stitches. */
 const renderImportPreview = () => {
   const held = importedImage
@@ -1279,7 +1362,7 @@ const renderImportPreview = () => {
   for (const li of stepList.children as HTMLCollectionOf<HTMLElement>)
     li.classList.toggle('previewing', li.dataset.step === previewStep)
   imageControls.querySelector('.viewGroup > summary')!.classList.toggle('previewing', previewStep === 'view')
-  paintPreview(importPreview, toRgba(cells, threads), width, height)
+  paintKnitPreview()
   stitchLabel.innerText = `${width} × ${height} stitches, ${colors} colors`
   renderMatchRows()
 }
@@ -1500,7 +1583,10 @@ const updateImportControls = () => {
 const openImportDialog = (rerun = false) => {
   previewStep = null
   closeThreadPicker()
+  // shown first, so switching to the view doesn't open it again
   importModal.hidden = false
+  setImportEmpty(false)
+  if (view !== 'import') setView('import')
   if (rerun) {
     const held = importedImage!
     cells = pipelineCells(held, width, height, true).cells
@@ -1512,7 +1598,81 @@ const openImportDialog = (rerun = false) => {
 }
 
 const closeImportDialog = () => {
+  if (importModal.hidden) return
   importModal.hidden = true
+  viewClosed('import')
+}
+
+// ---- views: drawing, and full-page views over it, opened from the left toolbar ----
+
+type ViewId = 'draw' | 'import' | 'machine'
+const VIEWS: ViewId[] = ['draw', 'import', 'machine']
+let view: ViewId = 'draw'
+
+const viewFromUrl = (): ViewId => {
+  const v = new URLSearchParams(location.search).get('view')
+  // send and memory were the machine page's two tabs
+  if (v === 'send' || v === 'memory') return 'machine'
+  return v && VIEWS.includes(v as ViewId) ? (v as ViewId) : 'draw'
+}
+
+/** The toolbar button of the open view lit; the machine's two views share the plug. */
+const updateViewButtons = () => {
+  importViewBtn.classList.toggle('open', view === 'import')
+  serialBtn.classList.toggle('open', view === 'machine')
+  document.body.dataset.view = view
+}
+
+/** The view in the address (?view=…), kept beside the pattern's hash; `push` adds a Back step. */
+const writeViewUrl = (push: boolean) => {
+  const url = new URL(location.href)
+  if (view === 'draw') url.searchParams.delete('view')
+  else url.searchParams.set('view', view)
+  if (url.href === location.href) return
+  if (push) history.pushState(null, '', url)
+  else history.replaceState(null, '', url)
+}
+
+/** The import view before there's an image: only a way to pick one. */
+const importEmpty = $('importEmpty')
+const setImportEmpty = (empty: boolean) => {
+  importEmpty.hidden = !empty
+  for (const el of importModal.querySelectorAll<HTMLElement>('.stage, #importDoneBtn, #importOtherBtn')) el.hidden = empty
+}
+
+/**
+ * Switch views. Leaving the import keeps it (as Done; its Cancel takes it back); without an image
+ * the import view only offers to pick one.
+ */
+const setView = (next: ViewId, push = true) => {
+  if (next === view) return
+  const prev = view
+  // set first: closing the old view reports back, and must not switch again
+  view = next
+  if (prev === 'import') {
+    if (importEmpty.hidden) finishImport()
+    else closeImportDialog()
+  }
+  if (prev === 'machine') machinePage.close()
+  closeThreadPicker()
+  if (next === 'import' && importModal.hidden) {
+    if (importedImage) openImportDialog(false)
+    else {
+      importModal.hidden = false
+      setImportEmpty(true)
+    }
+  }
+  if (next === 'machine') machinePage.open(machine)
+  updateViewButtons()
+  writeViewUrl(push)
+}
+
+/** A view closed by itself (its Done, Cancel or Escape): back to drawing. */
+const viewClosed = (id: ViewId) => {
+  if (view !== id) return
+  view = 'draw'
+  updateViewButtons()
+  writeViewUrl(true)
 }
 
 /** Done: yarns taken from the picture join the catalog. */
@@ -1523,9 +1683,11 @@ const finishImport = () => {
   showPattern()
 }
 
-/** Take back the import (or the change that opened the dialog). */
+/** Take back the import (or the change that opened the dialog); with no image, just leave. */
 const cancelImport = () => {
+  const empty = !importEmpty.hidden
   closeImportDialog()
+  if (empty) return
   const before = undoHistory.drop()
   if (before) restore(before)
   updateHistoryUI()
@@ -1694,6 +1856,8 @@ const setupPaletteButton = (btn: HTMLElement, slot: number) => {
 const SIDES = ['top', 'left', 'right', 'bottom'] as const
 /** Image crop: keep at least this percent of the image on each axis. */
 const MIN_IMAGE_KEEP = 10
+/** Image crop: up to this percent of the image added as margin on a side (white, as when zoomed out). */
+const MAX_IMAGE_MARGIN = 50
 /** Canvas crop: up to this many empty stitches added on a side. */
 const MAX_MARGIN = 50
 
@@ -1715,7 +1879,7 @@ const setCropBounds = () => {
   SIDES.forEach((side, i) => {
     const vertical = side === 'top' || side === 'bottom'
     const [min, max] = importedImage
-      ? [0, 100 - MIN_IMAGE_KEEP]
+      ? [-MAX_IMAGE_MARGIN, 100 - MIN_IMAGE_KEEP]
       : [-MAX_MARGIN, (vertical ? start.height : start.width) - MIN_SIZE]
     for (const input of [cropRanges[i], cropNumbers[i]]) {
       input.min = `${min}`
@@ -1724,7 +1888,7 @@ const setCropBounds = () => {
     }
   })
   $('cropTitle').innerText = importedImage
-    ? 'Crop · % of the image'
+    ? 'Crop · % of the image (− adds margin)'
     : 'Crop · stitches (− adds margin)'
 }
 
@@ -1785,7 +1949,7 @@ const previewCrop = (side: (typeof SIDES)[number], value: number) => {
   value = Math.round(value)
   if (importedImage) {
     // keep MIN_IMAGE_KEEP percent between this side and the opposite one
-    paneCrop[side] = clamp(value, 0, 100 - MIN_IMAGE_KEEP - paneCrop[opposite])
+    paneCrop[side] = clamp(value, -MAX_IMAGE_MARGIN, 100 - MIN_IMAGE_KEEP - paneCrop[opposite])
     importedImage.crop = { ...paneCrop }
     setCanvasSize(width, height)
   } else {
@@ -1824,28 +1988,21 @@ const cancelSize = () => {
 }
 
 const init = () => {
-  // machine selection
-  machineMenu.innerHTML = machines
-    .map(
-      (m) =>
-        `<li role="menuitem" data-id="${m.id}"><span class="short">${m.shortName}</span>${m.name}</li>`
-    )
-    .join('')
+  // machine selection, on the machine page
+  for (const pick of document.querySelectorAll<HTMLSelectElement>('select.machinePick')) {
+    pick.innerHTML = machines.map((m) => `<option value="${m.id}">${m.name}</option>`).join('')
+    pick.addEventListener('change', () => {
+      if (pick.value !== machine.id) changeMachine(pick.value)
+    })
+  }
   updateMachineUI()
-  machineBtn.addEventListener('click', (e) => {
-    e.stopPropagation()
-    toggleExportMenu(false)
-    toggleMachineMenu()
-  })
   exportBtn.addEventListener('click', (e) => {
     e.stopPropagation()
-    toggleMachineMenu(false)
     toggleGallery(false)
     toggleExportMenu()
   })
   galleryBtn.addEventListener('click', (e) => {
     e.stopPropagation()
-    toggleMachineMenu(false)
     toggleExportMenu(false)
     toggleGallery()
   })
@@ -1860,13 +2017,6 @@ const init = () => {
     if (!li) return
     toggleExportMenu(false)
     EXPORT_ACTIONS[li.dataset.action!]?.()
-  })
-  machineMenu.addEventListener('click', (e) => {
-    e.stopPropagation()
-    const li = (e.target as HTMLElement).closest('li')
-    if (!li) return
-    toggleMachineMenu(false)
-    if (li.dataset.id !== machine.id) changeMachine(li.dataset.id!)
   })
   brushMenu.innerHTML = BRUSH_SIZES.map((n) => `<button data-size="${n}">${n}</button>`).join('')
   const mac = /Mac|iPhone|iPad/.test(navigator.platform)
@@ -1976,13 +2126,13 @@ const init = () => {
     afterMatchChange()
   })
   $('importDoneBtn').addEventListener('click', finishImport)
+  $('importOtherBtn').addEventListener('click', () => filepicker.click())
   $('importCancelBtn').addEventListener('click', cancelImport)
   // a stroke ends wherever the button is released
   window.addEventListener('mouseup', handleCanvasMouseUp)
   updateToolUI()
 
   document.addEventListener('click', () => {
-    toggleMachineMenu(false)
     toggleGallery(false)
     toggleBrushMenu(false)
     toggleColorsMenu(false)
@@ -1996,19 +2146,14 @@ const init = () => {
       closeClearPrompt()
       return
     }
-    if (connectGuide.isOpen) {
-      connectGuide.close()
-      return
-    }
-    if (memoryView.isOpen) {
-      memoryView.close()
+    if (machinePage.isOpen) {
+      machinePage.close()
       return
     }
     if (!importModal.hidden) {
       cancelImport()
       return
     }
-    toggleMachineMenu(false)
     toggleGallery(false)
     toggleBrushMenu(false)
     toggleColorsMenu(false)
@@ -2023,9 +2168,6 @@ const init = () => {
   if (navigator.serial) {
     tryConnectSerial()
   }
-
-  // Load only the Fragment Shader
-  glslViewer.load(knitShader)
 
   updateSelectedColor()
   setCanvasSize(width, height)
@@ -2042,6 +2184,26 @@ const init = () => {
 
   filepicker.addEventListener('change', handleFileChange)
   serialBtn.addEventListener('click', onSerialClick)
+  importViewBtn.addEventListener('click', () => setView('import'))
+  $('importPickBtn').addEventListener('click', () => filepicker.click())
+  // an image dropped on the import view (or on the drawing) is imported
+  for (const target of [importModal, document.body]) {
+    target.addEventListener('dragover', (e) => {
+      if (e.dataTransfer?.types.includes('Files')) e.preventDefault()
+    })
+  }
+  document.body.addEventListener('drop', (e) => {
+    const file = e.dataTransfer?.files[0]
+    if (!file || !/^image\/(png|jpeg)$/.test(file.type)) return
+    e.preventDefault()
+    const url = URL.createObjectURL(file)
+    importImage(url, file.name, () => URL.revokeObjectURL(url))
+  })
+  // Back and Forward move between views; the pattern stays as it is (its hash is written again)
+  window.addEventListener('popstate', () => {
+    setView(viewFromUrl(), false)
+    saveStateNow()
+  })
   paletteBtns.forEach(setupPaletteButton)
 
   const swatchThread = (e: Event) =>
@@ -2163,7 +2325,7 @@ const init = () => {
         stepHistory(e.code === 'KeyY' || e.shiftKey)
         return
       }
-      if (!importModal.hidden || !clearModal.hidden || connectGuide.isOpen || memoryView.isOpen) return
+      if (!clearModal.hidden || view !== 'draw') return
       const digit = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code)
       if (digit !== -1 && digit < colors) changePaletteIndex(digit)
       else if (e.code === 'KeyP') setTool('pencil')
@@ -2174,7 +2336,12 @@ const init = () => {
     true
   )
 
-  tryLoadState()
+  tryLoadState().then(bindCanvas)
+  // after a pull the canvas is whichever pulled pattern has its stitches, if any
+  for (const b of brothers) b.listen((e) => e.type === 'pulled' && b === machine && bindCanvas())
+  // a reload keeps the view (import needs its image, which isn't kept)
+  const start = viewFromUrl()
+  if (start !== 'import') setView(start, false)
 
   // deshabilitar click derecho ( menu contextual)
   // window.oncontextmenu = (ev) => ev.preventDefault()
@@ -2182,6 +2349,7 @@ const init = () => {
 
 const onResize = () => {
   updateCursorSize()
+  updateTextureUniform()
 }
 
 init()

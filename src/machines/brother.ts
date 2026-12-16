@@ -3,7 +3,8 @@ import { FloppyEmulator } from './brother/fdd.ts'
 import { GUIDES, type ModelGuide } from './brother/guide.ts'
 import { MachineLibrary, type KeyValue, type SavedMemory } from './brother/library.ts'
 import { buildTracks, fromSlots, verifyTracks } from './brother/pattern.ts'
-import { MODELS, isPageModel, type Model, type Track } from './brother/track.ts'
+import { inspectMemory } from './brother/inspect.ts'
+import { MODELS, Track, isPageModel, type Model } from './brother/track.ts'
 import type { KnitPattern, Machine, StatusFn } from './types.ts'
 
 export { MODELS as BROTHER_MODELS }
@@ -14,6 +15,8 @@ export type BrotherEvent =
   | { type: 'disconnected' }
   /** Tracks are ready for the machine to load. */
   | { type: 'ready'; tracks: number; width: number; height: number; colors: number }
+  /** A whole memory image (several patterns) is ready for the machine to load as track 1. */
+  | { type: 'memoryReady'; patterns: number }
   /** A command arrived from the machine (it's on and talking). */
   | { type: 'command'; command: string }
   | { type: 'progress'; track: number; sent: number; total: number }
@@ -44,6 +47,8 @@ export class Brother implements Machine {
   readonly library: MachineLibrary
   /** Tracks served since the last send. */
   private tracks: Track[] = []
+  /** Serving a memory image from the Memory panel (its draft is cleared once loaded). */
+  private servingMemory = false
   private pulling = false
 
   constructor(
@@ -93,6 +98,7 @@ export class Brother implements Machine {
         // the whole memory came from us (page models only add a pattern to theirs)
         if (!isPageModel(this.model) && this.tracks[track - 1]) {
           this.library.saveMemory(this.tracks[track - 1].data, 'loaded')
+          if (this.servingMemory) this.library.clearDraft()
         }
         this.status(track < n ? `Track ${track} loaded, load track ${track + 1} next` : `Track ${track} loaded`)
         this.emit({ type: 'loaded', track, tracks: n })
@@ -102,6 +108,8 @@ export class Brother implements Machine {
       },
       trackReceived: (data) => {
         const memory = this.library.saveMemory(data, 'pulled')
+        // the machine's memory is what's true now: changes not loaded are dropped (the app asks first)
+        this.library.clearDraft()
         this.endPull()
         this.status(`Memory received from the ${this.model} (${data.length} bytes)`)
         this.emit({ type: 'pulled', memory })
@@ -119,6 +127,24 @@ export class Brother implements Machine {
     })
     this.status(`${this.name} connected (floppy emulation)`)
     this.emit({ type: 'connected' })
+  }
+
+  /**
+   * Serve a whole memory image (the Memory panel's, with several patterns) as track 1. Checked
+   * first: a memory with problems is not served.
+   */
+  loadMemory(data: Uint8Array) {
+    if (!this.fdd) throw new Error('Not connected')
+    const r = inspectMemory(this.model, data)
+    const problems = [...r.problems, ...r.patterns.flatMap((p) => p.problems.map((x) => `${p.number}: ${x}`))]
+    if (problems.length) throw new Error(`Memory check failed: ${problems.join('; ')}`)
+    const track = new Track(this.model, data)
+    this.endPull()
+    this.fdd.load([track])
+    this.tracks = [track]
+    this.servingMemory = true
+    this.status(`Memory ready (${r.patterns.length} patterns, checked). Now load track 1 on the machine`)
+    this.emit({ type: 'memoryReady', patterns: r.patterns.length })
   }
 
   /**
@@ -168,6 +194,7 @@ export class Brother implements Machine {
     this.endPull()
     this.fdd.load(tracks)
     this.tracks = tracks
+    this.servingMemory = false
     if (p.threads) {
       this.library.rememberSent(tracks, {
         threads: p.threads,

@@ -1,0 +1,98 @@
+// Several patterns in one memory image (one track): add, replace, delete, select. Every change
+// rebuilds the track from its decoded patterns, so the numbers stay as they are; the machine's
+// working state starts clean (see rebuild).
+import { inspectMemory } from './inspect.ts'
+import { encodeRows, patternBytes, type Pattern } from './pattern.ts'
+import { Track, trackSize, VARIATIONS, type Model } from './track.ts'
+
+export interface MemoryPattern extends Pattern {
+  number: number
+}
+
+/** The patterns stored in a memory image, as they'd be rebuilt. */
+export function patternsIn(model: Model, data: Uint8Array): MemoryPattern[] {
+  const r = inspectMemory(model, data)
+  if (r.problems.length) throw new Error(`Memory has problems: ${r.problems.join('; ')}`)
+  return r.patterns.map((p) => {
+    if (p.problems.length && !p.stitches.length) throw new Error(`Pattern ${p.number}: ${p.problems.join('; ')}`)
+    return { width: p.width, height: p.height, stitches: p.stitches, memo: p.memo, number: p.number }
+  })
+}
+
+/** An empty memory, as after the machine's memory clear (888), with no pattern selected. */
+export const emptyMemory = (model: Model) => new Track(model).data
+
+/**
+ * A track holding `patterns` (in this order, with their numbers), from a clean working state.
+ * The machine's own state in `base` (row counters and pointers into its pattern data) isn't kept:
+ * the pointers would land where the old patterns were, and a KH-940 given such a memory clears
+ * it. Only what was chosen survives: the selected pattern (if still there) and the variations.
+ */
+export function rebuild(model: Model, base: Uint8Array, patterns: MemoryPattern[]): Track {
+  if (base.length !== trackSize(model)) throw new Error(`Memory is ${base.length} bytes, not ${trackSize(model)}`)
+  const t = new Track(model)
+  for (const p of patterns) {
+    // three BCD digits in the pattern table
+    if (p.height > 999) throw new Error(`Pattern ${p.number}: ${p.height} rows, the machine takes 999`)
+    t.addPattern(encodeRows(p, 0, p.height), p.height, p.width, p.number)
+  }
+  const old = new Track(model, base)
+  const selected = selectedNumber(model, base)
+  if (selected !== null && patterns.some((p) => p.number === selected)) {
+    select(t, selected)
+    for (const v of VARIATIONS) t.setVariation(v, old.variation(v))
+  }
+  return t
+}
+
+/** Bytes a pattern needs in memory: its data and one more table entry. */
+export const bytesNeeded = (p: Pattern) => patternBytes(p.height, p.width) + 7
+
+/** Free bytes in a memory image. */
+export const freeBytes = (model: Model, data: Uint8Array) => new Track(model, data).freeBytes()
+
+export function addPattern(model: Model, base: Uint8Array, p: Pattern): { track: Track; number: number } {
+  const patterns = patternsIn(model, base)
+  if (patterns.length >= 98) throw new Error('The machine holds 98 patterns of yours at most')
+  const free = new Track(model, base).freeBytes()
+  if (bytesNeeded(p) > free) throw new Error(`Needs ${bytesNeeded(p)} bytes, ${free} free`)
+  const used = new Set(patterns.map((q) => q.number))
+  let number = 901
+  while (used.has(number)) number++
+  const track = rebuild(model, base, [...patterns, { ...p, number }])
+  return { track: select(track, number), number }
+}
+
+export function replacePattern(model: Model, base: Uint8Array, number: number, p: Pattern): Track {
+  const patterns = patternsIn(model, base)
+  if (!patterns.some((q) => q.number === number)) throw new Error(`No pattern ${number}`)
+  return rebuild(model, base, patterns.map((q) => (q.number === number ? { ...p, number } : q)))
+}
+
+export function deletePattern(model: Model, base: Uint8Array, number: number): Track {
+  const patterns = patternsIn(model, base)
+  if (!patterns.some((q) => q.number === number)) throw new Error(`No pattern ${number}`)
+  return rebuild(model, base, patterns.filter((q) => q.number !== number))
+}
+
+/**
+ * Select a pattern to knit after loading: selector 2, centered, row 1; DOUBLE LENGTH on for a
+ * multicolor pattern (memo cycling 3+ colors) and off otherwise, since it applies to whatever is selected.
+ */
+export function select(t: Track, number: number): Track {
+  const p = inspectMemory(t.model, t.data).patterns.find((q) => q.number === number)
+  if (!p) throw new Error(`No pattern ${number}`)
+  t.setSelector(Math.floor(p.width / 2), number)
+  t.setVariation('DOUBLE LENGTH', p.colors > 2)
+  return t
+}
+
+export const selectPattern = (model: Model, base: Uint8Array, number: number) =>
+  select(new Track(model, base), number)
+
+/** The pattern number selected in a memory image, if one of the stored ones. */
+export function selectedNumber(model: Model, data: Uint8Array): number | null {
+  const r = inspectMemory(model, data)
+  const n = Number(r.selected?.pattern)
+  return r.patterns.some((p) => p.number === n) ? n : null
+}

@@ -108,11 +108,26 @@ export class Track extends Memory {
     this.setNibbles(loc + 2, digits)
   }
 
-  /** Append an empty entry; the last table entry is always empty. */
+  /**
+   * Append an empty entry; the last table entry is always empty, numbered with the number the
+   * next pattern gets: the lowest one not in use (the KM does the same, see the KH-930 dumps).
+   */
   private growTable(): void {
     const i = this.tableLength()
     this.setWord(LOC_TABLE_END, this.getWord(LOC_TABLE_END) - ENTRY_SIZE)
-    this.setEntry(i, { offset: 0, rows: 0, stitches: 0, flag: 0, number: FIRST_PATTERN_NUMBER + i })
+    this.setEntry(i, { offset: 0, rows: 0, stitches: 0, flag: 0, number: this.nextNumber(i) })
+  }
+
+  /** Lowest pattern number not used by the first `n` entries. */
+  private nextNumber(n = this.tableLength()): number {
+    const used = new Set<number>()
+    for (let j = 0; j < n; j++) {
+      const e = this.entry(j)
+      if (e.offset !== 0) used.add(e.number)
+    }
+    let number = FIRST_PATTERN_NUMBER
+    while (used.has(number)) number++
+    return number
   }
 
   // ---- pattern data ----
@@ -125,14 +140,17 @@ export class Track extends Memory {
     return this.size - (this.tableBytes() + ENTRY_SIZE) - this.availableOffset()
   }
 
-  /** Store an encoded pattern (see pattern.ts), return its pattern number. */
-  addPattern(data: Uint8Array, rows: number, stitches: number): number {
+  /**
+   * Store an encoded pattern (see pattern.ts) in the first empty table entry, as `number` or the
+   * lowest number not in use; return its number.
+   */
+  addPattern(data: Uint8Array, rows: number, stitches: number, number = this.nextNumber()): number {
     if (data.length > this.freeBytes()) throw new Error('Not enough space in track for pattern')
+    if (number < FIRST_PATTERN_NUMBER || number > 999) throw new Error(`Pattern number ${number} is not 901..999`)
     const offset = this.availableOffset()
     const n = this.tableLength()
     for (let i = 0; i < n; i++) {
       if (this.entry(i).offset !== 0) continue
-      const number = FIRST_PATTERN_NUMBER + i
       this.setEntry(i, { offset, rows, stitches, flag: 0, number })
       if (i === n - 1) this.growTable()
       this.setBytes(-(offset + data.length), data)
@@ -142,9 +160,9 @@ export class Track extends Memory {
     throw new Error('Pattern table has no empty entry')
   }
 
-  /** Select pattern 901 on selector 2, centered at `position`, one copy. */
-  setSelector(position: number): void {
-    this.setNibbles(-22, '2' + pad(FIRST_PATTERN_NUMBER, 3))
+  /** Select a pattern (901 by default) on selector 2, centered at `position`, one copy, row 1. */
+  setSelector(position: number, number = FIRST_PATTERN_NUMBER): void {
+    this.setNibbles(-22, '2' + pad(number, 3))
     // motif2 copies, motif1 position, motif1 copies, selector1 position
     this.setNibbles(-6, pad(0, 3) + pad(position, 3) + pad(1, 3) + pad(position, 3))
     this.setNibbles(-254, '0001')

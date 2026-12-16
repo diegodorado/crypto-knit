@@ -16,6 +16,8 @@ export interface StoredPattern extends Pattern {
   /** Palette slot per cell (top row first), when the memo reads as a multicolor pattern. */
   slots?: Uint8Array
   problems: string[]
+  /** Harmless oddities (the pattern reads fine), e.g. padding bits the machine left set. */
+  warnings: string[]
 }
 
 export interface Inspection {
@@ -30,6 +32,8 @@ export interface Inspection {
   patterns: StoredPattern[]
   /** Problems with the memory as a whole; each pattern has its own too. */
   problems: string[]
+  /** Oddities that don't stop a load. */
+  warnings: string[]
 }
 
 const hex = (n: number) => `0x${n.toString(16).padStart(4, '0')}`
@@ -37,6 +41,7 @@ const hex = (n: number) => `0x${n.toString(16).padStart(4, '0')}`
 /** Everything in a saved memory, with what is wrong with it. Never throws on bad data. */
 export function inspectMemory(model: Model, data: Uint8Array): Inspection {
   const problems: string[] = []
+  const warnings: string[] = []
   const size = trackSize(model)
   if (data.length !== size) {
     problems.push(`memory is ${data.length} bytes, a ${model} has ${size}`)
@@ -63,6 +68,7 @@ export function inspectMemory(model: Model, data: Uint8Array): Inspection {
     selected: null,
     patterns: [],
     problems,
+    warnings,
   }
   if (result.freeBytes < 0) problems.push(`pattern table and pattern data overlap (${result.freeBytes} bytes free)`)
 
@@ -95,7 +101,12 @@ export function inspectMemory(model: Model, data: Uint8Array): Inspection {
       if (!last) problems.push(`table entry ${i} (pattern ${number}) is empty but not the last`)
       continue
     }
-    if (last) problems.push(`the last table entry (pattern ${number}) is not empty`)
+    // the last entry is the empty slot for the next pattern; after a memory clear (888, or a load
+    // the machine refused) it keeps the bytes of whatever was there: leftovers, not a pattern
+    if (last) {
+      warnings.push(`the empty table slot still holds old bytes (pattern ${number}): leftovers of a cleared memory`)
+      continue
+    }
     const p = inspectPattern(t, { number, offset, rows, stitches })
     if (numbers.has(number)) p.problems.push(`pattern number ${number} appears twice in the table`)
     numbers.add(number)
@@ -122,14 +133,14 @@ function inspectPattern(
   const bytes = patternBytes(rows, stitches)
   const base = { number, offset, bytes, width: stitches, height: rows, colors: 2 }
   if (problems.length || offset + bytes > t.size) {
-    return { ...base, stitches: new Uint8Array(0), memo: [], problems: problems.length ? problems : ['its data runs past the end of memory'] }
+    return { ...base, stitches: new Uint8Array(0), memo: [], problems: problems.length ? problems : ['its data runs past the end of memory'], warnings: [] }
   }
   const raw = t.getBytes(-(offset + bytes), bytes)
   const p = decodeRows(raw, rows, stitches)
   // what we would write for these rows: any difference is padding bits the machine left set
   const again = encodeRows(p, 0, rows)
   const differ = raw.reduce((n, b, i) => n + (b !== again[i] ? 1 : 0), 0)
-  if (differ) problems.push(`${differ} bytes have padding bits set (the rows themselves read fine)`)
+  const warnings = differ ? [`${differ} bytes have padding bits set (the rows themselves read fine)`] : []
   const memo = Array.from(p.memo!)
   if (memo.some((m) => m > 9)) problems.push(`memo has non-digit values (${[...new Set(memo.filter((m) => m > 9))].join(', ')})`)
 
@@ -145,7 +156,7 @@ function inspectPattern(
       // the memo is notes, not a color cycle
     }
   }
-  return { ...base, ...p, colors, slots, problems }
+  return { ...base, ...p, colors, slots, problems, warnings }
 }
 
 /** Pattern as text, one character per stitch (# contrast, . background; for 3+ colors the color number 1..N, as the memo shows it). */

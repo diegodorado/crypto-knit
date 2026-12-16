@@ -31,6 +31,7 @@ body
 // fixed status bar: messages | pattern | machine
 $status-height: 28px
 
+
 #statusBar
   position: fixed
   left: 0
@@ -57,13 +58,12 @@ $status-height: 28px
       color: #ff5555
   #patternInfo, #machineInfo
     opacity: 0.7
+  #machineInfo .warn
+    color: #ffcc55
   #machineInfo .connected
     color: #38ee88
 
 .toolbar
-  #serialBtn.connected
-    color: #38ee88
-
   // drawing tools, below the colors
   .tool.first
     margin-top: 16px
@@ -144,7 +144,7 @@ $status-height: 28px
       font-size: 15px
       line-height: normal
 
-  #machineBtn.open, #exportBtn.open, #galleryBtn.open
+  #importViewBtn.open, #serialBtn.open, #exportBtn.open, #galleryBtn.open
     background: #fafafa
     color: #111
 
@@ -361,6 +361,21 @@ $status-height: 28px
 .modal
   position: fixed
   inset: 0
+  // a full-page view: below the tabs, above the status bar, no backdrop
+  &.view
+    top: 0
+    bottom: $status-height
+    align-items: stretch
+    background: #111
+    z-index: 2000
+    > .dialog
+      width: min(1100px, 100%)
+      max-width: none
+      max-height: none
+      height: 100%
+      border: none
+      &.connect, &.memory
+        width: min(760px, 100%)
   display: flex
   align-items: center
   justify-content: center
@@ -376,9 +391,6 @@ $status-height: 28px
     box-sizing: border-box
     background: #111
     border: 1px solid #fafafa
-    &.import
-      width: min(980px, calc(100vw - 32px))
-      max-width: none
   h2
     margin: 0 0 12px
     font-size: 20px
@@ -426,7 +438,6 @@ $status-height: 28px
     border-top: 1px solid #333
   // Brother connect guide: numbered steps, the one to do now bright, the rest dimmed
   .dialog.connect
-    width: min(560px, calc(100vw - 32px))
     > .actions
       position: sticky
       bottom: -20px
@@ -514,7 +525,6 @@ $status-height: 28px
     margin-right: auto
   // machine memory: the pull box, a summary, then one card per stored pattern
   .dialog.memory
-    width: min(640px, calc(100vw - 32px))
     > .actions
       position: sticky
       bottom: -20px
@@ -555,9 +565,42 @@ $status-height: 28px
     ol.guide.pull > li
       border-top: none
       padding-top: 4px
-  .pullBox, .memSummary
+  .linkBox, .stateBox, .addBox, .memSummary
     padding: 10px 0
     border-top: 1px solid #333
+    p
+      margin: 4px 0
+  .linkBox h3
+    margin: 0 0 4px
+    font-size: 16px
+  .stateBox.draft
+    color: #ffcc55
+  .warn
+    color: #ffcc55
+  li.memPattern
+    &.selected h3
+      color: #38ee88
+    &.onCanvas
+      background: #1a1a1a
+    canvas[data-act-open]
+      cursor: pointer
+      &:hover
+        border-color: #fafafa
+    .badge.canvas
+      color: #fafafa
+      border-color: #fafafa
+    .badge.new
+      color: #ffcc55
+      border-color: #ffcc55
+    .badge
+      font-size: 13px
+      border: 1px solid #38ee88
+      padding: 0 6px
+      margin-left: 6px
+      vertical-align: middle
+    .do button
+      padding: 4px 8px
+      font-size: 13px
   ul.memPatterns
     border-top: 1px solid #333
   li.memPattern
@@ -938,3 +981,110 @@ $canvas-bottom: $status-height + 16px
       opacity: 1
     p.todo
       opacity: 0.7
+
+// a view's title with its inner tabs (the machine page: Send & knit, Memory)
+.modal .viewHead
+  display: flex
+  align-items: center
+  gap: 24px
+  flex-wrap: wrap
+  margin-bottom: 12px
+  h2
+    margin: 0
+  .subTabs
+    display: flex
+    gap: 4px
+    button
+      border-color: transparent
+      opacity: 0.6
+      &:hover
+        opacity: 1
+      &.selected
+        opacity: 1
+        background: #111
+        color: #fafafa
+        border-color: #fafafa
+
+// the import view before there's an image
+.modal .emptyState
+  padding: 64px 0
+  text-align: center
+  p
+    margin: 0 0 20px
+  .hint
+    margin-top: 16px
+// hidden wins over a display set above (the import's stages before there's an image)
+.modal [hidden]
+  display: none !important
+
+// the machine picker in the machine page's title
+.modal select.machinePick
+  height: 36px
+  padding: 0 8px
+  border: 1px solid #fafafa
+  background: #111
+  color: #fafafa
+  font: 16px Inconsolata
+  cursor: pointer
+
+// Passap: connect, then send
+#sendBody
+  .linkBox
+    padding: 10px 0
+    border-top: 1px solid #333
+  p
+    margin: 0 0 8px
+  .ok
+    color: #38ee88
+  .warn
+    color: #ffcc55
+  .do
+    display: flex
+    gap: 12px
+
+// the machine page: three sections, Connection, In the machine, To send
+.modal .dialog.machine
+  .pageSection
+    padding: 14px 0 18px
+    border-top: 1px solid #333
+    > h3
+      margin: 0 0 10px
+      font-size: 13px
+      font-weight: normal
+      letter-spacing: 0.12em
+      text-transform: uppercase
+      opacity: 0.6
+  .changed
+    color: #ffcc55
+  button.quiet
+    height: 30px
+    font-size: 13px
+    opacity: 0.8
+  .do .left
+    margin-left: auto
+  .canvasLine p
+    margin: 0
+  // a running task (pull, load): set off from what's around it
+  .task
+    margin: 10px 0
+    padding: 10px 14px
+    border-left: 2px solid #38ee88
+    background: #161616
+  // what is in the machine, compact
+  ul.memRows
+    margin: 4px 0 8px
+    li
+      display: flex
+      align-items: center
+      gap: 10px
+      padding: 4px 0
+      font-size: 14px
+      canvas
+        flex: none
+        image-rendering: pixelated
+        border: 1px solid #555
+      .badge
+        font-size: 12px
+        border: 1px solid #38ee88
+        color: #38ee88
+        padding: 0 6px

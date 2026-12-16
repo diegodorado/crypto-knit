@@ -77,6 +77,7 @@ async function report(memoryPath: string, mem: Inspection) {
   if (mem.selected) console.log(`  selected: selector ${mem.selected.selector}, pattern ${mem.selected.pattern}`)
   if (mem.variations.length) console.log(`  variations on: ${mem.variations.join(', ')}`)
   for (const p of mem.problems) console.log(`  ✗ ${p}`)
+  for (const w of mem.warnings) console.log(`  ! ${w}`)
   if (!mem.patterns.length) console.log('\n  No patterns stored (901 and up).')
 
   for (const p of mem.patterns) await reportPattern(p, mem)
@@ -102,7 +103,7 @@ function describe(p: StoredPattern, mem: Inspection, threads: string[], files: s
     `Selected:   ${mem.selected ? `selector ${mem.selected.selector}, pattern ${mem.selected.pattern}` : 'nothing'}`,
     `Stored:     ${p.bytes} bytes, ${p.offset}..${p.offset + p.bytes} bytes from the end of memory`,
     `Memo:       digits ${[...new Set(p.memo as number[])].sort().join(' ')} (one per knitted row)`,
-    `Check:      ${p.problems.length ? p.problems.join('; ') : 'OK (table entry, bounds, padding and memo are consistent)'}`,
+    `Check:      ${p.problems.length ? p.problems.join('; ') : 'OK (table entry, bounds and memo are consistent)'}${p.warnings.length ? `; note: ${p.warnings.join('; ')}` : ''}`,
     `Files:      ${files.map((f) => basename(f)).join(', ')}`,
     '',
     `Top row first, as in the picture; the machine knits it from the bottom row up.`,
@@ -117,6 +118,7 @@ async function reportPattern(p: StoredPattern, mem: Inspection) {
   const colorText = p.colors > 2 ? `${p.colors} colors (memo cycles ${p.colors}..1)` : '2 colors'
   console.log(`\nPattern ${p.number}: ${p.width} stitches × ${p.height} rows, ${colorText}, ${p.bytes} bytes at offset ${p.offset}`)
   for (const msg of p.problems) console.log(`  ✗ ${msg}`)
+  for (const msg of p.warnings) console.log(`  ! ${msg}`)
   if (!p.stitches.length) return
   const memoDigits = [...new Set(p.memo as number[])].sort()
   console.log(`  memo digits used: ${memoDigits.join(' ')}`)

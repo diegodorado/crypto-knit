@@ -18,10 +18,6 @@
       href="https://fonts.googleapis.com/css2?family=Inconsolata&display=swap"
       rel="stylesheet"
     />
-    <script
-      type="text/javascript"
-      src="./GlslCanvas.js"
-    ></script>
     <link
       rel="stylesheet"
       href="https://maxst.icons8.com/vue-static/landings/line-awesome/line-awesome/1.3.0/css/line-awesome.min.css"
@@ -49,6 +45,7 @@
             <button id="undoBtn" class="tool first" data-tooltip="Undo (Ctrl+Z)"><i class="las la-undo"></i></button>
             <button id="redoBtn" class="tool" data-tooltip="Redo (Ctrl+Shift+Z)"><i class="las la-redo"></i></button>
             <button id="clearBtn" class="tool first" data-tooltip="Clear canvas"><i class="las la-trash-alt"></i></button>
+
             <div id="threadPicker" class="picker" hidden>
               <div id="threadSwatches"></div>
               <div id="yarnEditor" hidden>
@@ -65,9 +62,8 @@
 
           <!-- files, machine, canvas size -->
           <div id="toolbar" class="toolbar right">
-            <label for="filepicker" id="filepicker-label" data-tooltip="Load image or photo">
-              <i class="las la-file-upload"></i>
-            </label>
+            <!-- Import and Machine open full-page views; each one's Done comes back here -->
+            <button id="importViewBtn" data-tooltip="Import an image or photo"><i class="las la-file-upload"></i></button>
             <input id="filepicker" type="file" accept="image/png, image/jpeg" />
             <button id="galleryBtn" data-tooltip="Sample pixel art (Pixel Atlas)"><i class="las la-images"></i></button>
             <div id="galleryPane" class="gallery" hidden></div>
@@ -79,11 +75,7 @@
               <li role="menuitem" data-action="pattern"><span class="short"><i class="las la-save"></i></span>Download pattern (PNG)</li>
               <li role="menuitem" data-action="preview"><span class="short"><i class="las la-image"></i></span>Download knit preview (JPG)</li>
             </ul>
-            <button id="machineBtn" data-tooltip="Machine"><i class="las la-cog"></i></button>
-            <button id="serialBtn" data-tooltip="Serial">
-              <i class="las la-plug"></i>
-            </button>
-            <ul id="machineMenu" class="dropdown" role="menu" hidden></ul>
+            <button id="serialBtn" data-tooltip="Machine"><i class="las la-exchange-alt"></i></button>
             <br />
             <button id="sizeBtn" class="sizeBtn"></button>
             <div id="sizePane" class="pane" hidden>
@@ -138,9 +130,15 @@
       </div>
     </main>
     <!-- every import: 1 the image steps, 2 the stitches (colors, yarns, cleanup), both always in view -->
-    <div id="importModal" class="modal" hidden>
+    <div id="importModal" class="modal view" hidden>
       <div class="dialog import" role="dialog" aria-labelledby="importTitle">
         <h2 id="importTitle">Import</h2>
+        <!-- no image yet: pick one (or drop it on the page) -->
+        <section id="importEmpty" class="emptyState" hidden>
+          <p>Turn a picture into stitches: a photo, a drawing or pixel art.</p>
+          <button id="importPickBtn" class="primary">Choose an image…</button>
+          <p class="hint">PNG or JPEG. You can also drop one here.</p>
+        </section>
         <section class="stage">
           <figure class="preview">
             <canvas id="stepPreview"></canvas>
@@ -168,6 +166,7 @@
           </div>
         </section>
         <div class="actions">
+          <button id="importOtherBtn" class="left">Another image…</button>
           <button id="importCancelBtn">Cancel</button>
           <button id="importDoneBtn" class="primary">Done</button>
         </div>
@@ -185,28 +184,16 @@
       </div>
     </div>
 
-    <!-- Brother: cable to knitting, step by step (src/connect-guide.ts) -->
-    <div id="connectModal" class="modal" hidden>
-      <div class="dialog connect" role="dialog" aria-labelledby="connectTitle">
-        <h2 id="connectTitle">Connect</h2>
-        <ol id="connectSteps" class="guide"></ol>
-        <div id="connectTrouble" class="hint"></div>
+    <!-- the machine: connection, what is in it, what goes to it (src/machine-page.ts) -->
+    <div id="machineModal" class="modal view" hidden>
+      <div class="dialog memory machine" role="dialog" aria-label="Machine">
+        <header class="viewHead">
+          <h2>Machine</h2>
+          <select class="machinePick" aria-label="Machine"></select>
+        </header>
+        <div id="machineBody"></div>
         <div class="actions">
-          <button id="connectMemoryBtn" class="left">Machine memory</button>
-          <button id="connectDisconnectBtn" hidden>Disconnect</button>
-          <button id="connectCloseBtn" class="primary">Close</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- what is in the Brother's memory: pulled with 552, previewed (src/memory-view.ts) -->
-    <div id="memoryModal" class="modal" hidden>
-      <div class="dialog memory" role="dialog" aria-labelledby="memoryTitle">
-        <h2 id="memoryTitle">Machine memory</h2>
-        <div id="memoryBody"></div>
-        <div class="actions">
-          <button id="memoryDownloadBtn" class="left">Download memory (.dat)</button>
-          <button id="memoryCloseBtn" class="primary">Close</button>
+          <button id="machineCloseBtn" class="primary">Done</button>
         </div>
       </div>
     </div>

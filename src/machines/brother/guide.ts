@@ -30,7 +30,7 @@ export const GUIDES: Record<Model, ModelGuide> = {
   'KH-930': {
     socket: 'on the back of the machine, toward the right',
     load: (n) => ['CE', '551', 'STEP', String(n), 'STEP'],
-    loadNote: 'Loading track 1 erases the patterns 901 and up stored in the machine.',
+    loadNote: 'Loading replaces the patterns 901 and up in the machine with the ones below.',
     save: { keys: ['CE', '552', 'STEP'], confirm: ['STEP'] },
     loadTime: 'a few seconds',
     select: {
@@ -41,7 +41,7 @@ export const GUIDES: Record<Model, ModelGuide> = {
   'KH-940': {
     socket: 'on the back of the machine, toward the right',
     load: (n) => ['CE', '551', 'STEP', String(n), 'STEP'],
-    loadNote: 'Loading track 1 erases the patterns 901 and up stored in the machine.',
+    loadNote: 'Loading replaces the patterns 901 and up in the machine with the ones below.',
     save: { keys: ['CE', '552', 'STEP'], confirm: ['STEP'] },
     loadTime: 'about 42 seconds',
     select: {
@@ -55,7 +55,7 @@ export const GUIDES: Record<Model, ModelGuide> = {
     load: (n) => ['551', 'M', String(n), 'M'],
     save: null,
     saveText: 'Run "save to floppy" (552) as your Instruction Book shows.',
-    loadNote: 'Loading track 1 erases the patterns 901 and up stored in the machine.',
+    loadNote: 'Loading replaces the patterns 901 and up in the machine with the ones below.',
     loadTime: 'about 42 seconds',
     select: { text: 'Select pattern 901, then knit as usual:', keys: ['M', '901', 'M'] },
     doubleLength: 'Set switch 4 for DOUBLE LENGTH.',

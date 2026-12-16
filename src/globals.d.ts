@@ -1,19 +1,6 @@
 export { }
 
 declare global {
-  class GlslCanvas {
-    constructor(canvas: HTMLCanvasElement, contextOptions?: WebGLContextAttributes)
-
-    load(fragSource: string): void
-    load(fragSource: string, vertSource: string): void
-
-    setUniform(name: string, ...values: any[]): void
-    resize(): void
-    destroy(): void
-  }
-}
-
-declare global {
   interface Navigator {
     serial: Serial
   }

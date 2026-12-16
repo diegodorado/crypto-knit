@@ -19,6 +19,14 @@ export interface PatternMeta {
   sentAt: string
 }
 
+export interface SentMeta {
+  threads: string[]
+  colors: number
+  aspect: number
+  width: number
+  height: number
+}
+
 export interface SavedMemory {
   data: Uint8Array
   at: string
@@ -59,6 +67,7 @@ const fromBase64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0
 export class MachineLibrary {
   private metaKey: string
   private memoryKey: string
+  private draftKey: string
 
   constructor(
     readonly model: Model,
@@ -66,6 +75,7 @@ export class MachineLibrary {
   ) {
     this.metaKey = `brother-meta:${model}`
     this.memoryKey = `brother-memory:${model}`
+    this.draftKey = `brother-draft:${model}`
   }
 
   private allMeta(): Record<string, PatternMeta> {
@@ -77,24 +87,23 @@ export class MachineLibrary {
     }
   }
 
-  /** Remember how the tracks just built were meant to look. */
-  rememberSent(
-    tracks: Track[],
-    meta: { threads: string[]; colors: number; aspect: number; width: number; height: number },
-  ): void {
-    const all = this.allMeta()
-    const sentAt = new Date().toISOString()
+  /** Remember how the tracks just built (one pattern each) were meant to look. */
+  rememberSent(tracks: Track[], meta: SentMeta): void {
     tracks.forEach((t, i) => {
-      for (const p of readTrack(t)) {
-        all[patternKey(p)] = {
-          ...meta,
-          threads: meta.threads.slice(0, meta.colors),
-          track: i + 1,
-          tracks: tracks.length,
-          sentAt,
-        }
-      }
+      for (const p of readTrack(t)) this.rememberPattern(p, meta, i + 1, tracks.length)
     })
+  }
+
+  /** Remember how one pattern was meant to look (track `track` of `tracks` of the picture). */
+  rememberPattern(p: Pattern, meta: SentMeta, track = 1, tracks = 1): void {
+    const all = this.allMeta()
+    all[patternKey(p)] = {
+      ...meta,
+      threads: meta.threads.slice(0, meta.colors),
+      track,
+      tracks,
+      sentAt: new Date().toISOString(),
+    }
     const newest = Object.entries(all)
       .sort((a, b) => b[1].sentAt.localeCompare(a[1].sentAt))
       .slice(0, MAX_META)
@@ -103,6 +112,24 @@ export class MachineLibrary {
 
   metaFor(p: Pattern): PatternMeta | undefined {
     return this.allMeta()[patternKey(p)]
+  }
+
+  /** A memory image edited here (patterns added, replaced, deleted) and not loaded yet. */
+  saveDraft(data: Uint8Array): void {
+    this.store.setItem(this.draftKey, JSON.stringify({ at: new Date().toISOString(), data: toBase64(data) }))
+  }
+
+  draft(): { data: Uint8Array; at: string } | null {
+    try {
+      const m = JSON.parse(this.store.getItem(this.draftKey) ?? 'null')
+      return m && typeof m.data === 'string' ? { data: fromBase64(m.data), at: String(m.at) } : null
+    } catch {
+      return null
+    }
+  }
+
+  clearDraft(): void {
+    this.store.setItem(this.draftKey, 'null')
   }
 
   saveMemory(data: Uint8Array, source: SavedMemory['source']): SavedMemory {
