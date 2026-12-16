@@ -208,9 +208,11 @@ const fdd = new FloppyEmulator(link, model, {
 fdd.detectWrongModel = false
 fdd.blankDisk = true
 
+// KH-930/940 user guide p. 75: after 552 STEP the machine checks the disc and shows the track it
+// will save to; STEP again starts the save.
 const save: Record<Model, string> = {
-  'KH-930': 'CE 552 STEP, then the track number (1) and STEP',
-  'KH-940': 'CE 552 STEP, then the track number (1) and STEP',
+  'KH-930': 'CE 552 STEP; it shows the track number it will save to; STEP',
+  'KH-940': 'CE 552 STEP; it shows the track number it will save to; STEP',
   'KH-950i': '552 M, then the track number (1) and M',
   'KH-965i': 'the "save to floppy" command (Instruction Book, Floppy Disc Drive chapter)',
   'KH-970': 'the "save to floppy" command (Instruction Book, Floppy Disc Drive chapter)',
@@ -223,6 +225,9 @@ console.log(`Posing as the floppy drive of a ${model} on ${path} (9600 8N1).
      (If the keys differ on yours, use the save command from the Floppy Disc Drive chapter.)
 
 The machine sends its whole memory, ~1 s per KB (about 35 s on a 32 KB machine).
+If an E flashes with a number (user guide pp. 164-165): 0 = disc formatted by another
+model, 5 = disc not formatted, 6 = nothing on that track, 8 = disc full. The log shows what
+the machine asked for just before.
 Every command is logged to ${logPath}. Ctrl-C to quit.
 `)
 

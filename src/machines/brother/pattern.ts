@@ -52,6 +52,12 @@ export function fromSlots(width: number, height: number, slots: ArrayLike<number
   return expandColors(width, height, slots, colors)
 }
 
+/**
+ * Tracks the machine can load: an FB-100 disc has 80 sectors of 1 KB, so 40 tracks of 2 KB on
+ * the KH-930 and 2 of 32 KB on the others (KH-940 service manual: "930 max 40 tracks, 940 max 2").
+ */
+export const maxTracks = (model: Model) => (model === 'KH-930' ? 40 : 2)
+
 /** Largest even row count that fits one track for this width. */
 export function maxRowsPerTrack(model: Model, width: number): number {
   const free = new Track(model).freeBytes()
@@ -111,8 +117,9 @@ export function buildTracks(model: Model, p: Pattern): Track[] {
     if (p.doubleLength) t.setVariation('DOUBLE LENGTH')
     tracks.push(t)
   }
-  if ((model === 'KH-965i' || model === 'KH-970') && tracks.length > 2) {
-    throw new Error(`Pattern too tall for ${model}: needs ${tracks.length} tracks, max 2`)
+  const max = maxTracks(model)
+  if (tracks.length > max) {
+    throw new Error(`Pattern too tall for ${model}: needs ${tracks.length} tracks, max ${max}`)
   }
   return tracks
 }

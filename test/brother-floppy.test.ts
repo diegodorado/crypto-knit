@@ -12,6 +12,7 @@ import {
   encodeRows,
   fromSlots,
   joinTracks,
+  maxTracks,
   patternBytes,
   readTrack,
   toSlots,
@@ -212,12 +213,12 @@ function testTracksRoundTrip() {
       try {
         tracks = buildTracks(model, pattern)
       } catch (e) {
-        // page models load at most 2 tracks: refusing is right, as long as it is that
-        assert.ok(model === 'KH-965i' || model === 'KH-970', `${model}: ${e}`)
-        assert.match(String(e), /too tall/)
+        // more tracks than the machine's disc holds: refusing is right, as long as it is that
+        assert.match(String(e), /too tall/, `${model}: ${e}`)
         continue
       }
       verifyTracks(tracks, pattern)
+      assert.ok(tracks.length <= maxTracks(model), `${model}: ${tracks.length} tracks`)
       const back = joinTracks(tracks)
       assert.deepEqual(toSlots(back, colors), kp.indexes, `${model} ${w}x${h}x${colors}`)
       assert.equal(back.doubleLength, colors > 2)
@@ -229,6 +230,15 @@ function testTracksRoundTrip() {
       }
     }
   }
+}
+
+/** The disc holds 40 tracks on the KH-930 and 2 on the 32 KB models: taller patterns are refused. */
+function testTrackLimits() {
+  const tall = (w: number, h: number) => ({ width: w, height: h, stitches: new Uint8Array(w * h) })
+  assert.equal(buildTracks('KH-930', tall(200, 40 * 68)).length, 40)
+  assert.throws(() => buildTracks('KH-930', tall(200, 40 * 68 + 1)), /max 40/)
+  assert.equal(buildTracks('KH-940', tall(200, 2 * 998)).length, 2)
+  assert.throws(() => buildTracks('KH-940', tall(200, 2 * 998 + 1)), /max 2/)
 }
 
 /** verifyTracks catches a corrupted image. */
@@ -437,6 +447,7 @@ for (const t of [
   testConklinAgrees,
   testEncodeDecodeEveryWidth,
   testTracksRoundTrip,
+  testTrackLimits,
   testVerifyCatchesCorruption,
   testEndToEnd,
   testSaveFromMachine,
