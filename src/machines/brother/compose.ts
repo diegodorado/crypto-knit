@@ -4,6 +4,7 @@
 import { inspectMemory } from './inspect.ts'
 import { encodeRows, patternBytes, type Pattern } from './pattern.ts'
 import { Track, trackSize, VARIATIONS, type Model } from './track.ts'
+import { carriesYarns, reservedBytes, YARN_ENTRY_MAX } from './yarns.ts'
 
 export interface MemoryPattern extends Pattern {
   number: number
@@ -36,6 +37,9 @@ export function rebuild(model: Model, base: Uint8Array, patterns: MemoryPattern[
     if (p.height > 999) throw new Error(`Pattern ${p.number}: ${p.height} rows, the machine takes 999`)
     t.addPattern(encodeRows(p, 0, p.height), p.height, p.width, p.number)
   }
+  // the yarn note's place stays clear (yarns.ts)
+  const over = reservedBytes(model, patterns.length) - (t.size - t.availableOffset())
+  if (over > 0) throw new Error(`Doesn't fit: ${over} bytes more than the memory has free`)
   const old = new Track(model, base)
   const selected = selectedNumber(model, base)
   if (selected !== null && patterns.some((p) => p.number === selected)) {
@@ -45,17 +49,21 @@ export function rebuild(model: Model, base: Uint8Array, patterns: MemoryPattern[
   return t
 }
 
-/** Bytes a pattern needs in memory: its data and one more table entry. */
-export const bytesNeeded = (p: Pattern) => patternBytes(p.height, p.width) + 7
+/** Bytes a pattern needs in memory: its data and one more table entry (or, where the memory keeps yarns, its yarn note, the table having its own room). */
+export const bytesNeeded = (p: Pattern, model?: Model) => patternBytes(p.height, p.width) + (model && carriesYarns(model) ? YARN_ENTRY_MAX : 7)
 
-/** Free bytes in a memory image. */
-export const freeBytes = (model: Model, data: Uint8Array) => new Track(model, data).freeBytes()
+/** Free bytes in a memory image, for patterns added here: past the table and the yarn note's place. */
+export function freeBytes(model: Model, data: Uint8Array): number {
+  const t = new Track(model, data)
+  const below = Math.max(t.tableBytes() + 7, reservedBytes(model, t.tableLength() - 1))
+  return t.size - t.availableOffset() - below
+}
 
 export function addPattern(model: Model, base: Uint8Array, p: Pattern): { track: Track; number: number } {
   const patterns = patternsIn(model, base)
   if (patterns.length >= 98) throw new Error('The machine holds 98 patterns of yours at most')
-  const free = new Track(model, base).freeBytes()
-  if (bytesNeeded(p) > free) throw new Error(`Needs ${bytesNeeded(p)} bytes, ${free} free`)
+  const free = freeBytes(model, base)
+  if (bytesNeeded(p, model) > free) throw new Error(`Needs ${bytesNeeded(p, model)} bytes, ${free} free`)
   const used = new Set(patterns.map((q) => q.number))
   let number = 901
   while (used.has(number)) number++

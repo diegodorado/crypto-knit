@@ -1027,11 +1027,11 @@ const machinePage = createMachinePage({
     saveStateNow()
     syncDraft()
   },
-  openInEditor(p, label, number) {
+  openInEditor(p, label, number, stay = false) {
     checkpoint()
     restore({ ...p, held: null, editing: number })
-    setView('draw')
-    setStatus(`Editing ${label}`)
+    if (!stay) setView('draw')
+    setStatus(stay ? `The canvas is back to ${label}` : `Editing ${label}`)
   },
   newPattern() {
     checkpoint()

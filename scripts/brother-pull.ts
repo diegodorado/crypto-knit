@@ -15,6 +15,7 @@ import { SerialPort } from 'serialport'
 import { BufferedLink } from '../src/serial.ts'
 import { FloppyEmulator } from '../src/machines/brother/fdd.ts'
 import { asciiArt, inspectMemory, type Inspection, type StoredPattern } from '../src/machines/brother/inspect.ts'
+import { readYarns, type Yarns } from '../src/machines/brother/yarns.ts'
 import { MODELS, type Model } from '../src/machines/brother/track.ts'
 import { DEFAULT_THREADS, encodeState, toRgba, validSize } from '../src/pattern.ts'
 
@@ -26,7 +27,6 @@ const { values: args } = parseArgs({
     port: { type: 'string' },
     out: { type: 'string', default: 'pulls' },
     file: { type: 'string' },
-    scale: { type: 'string', default: '8' },
     'app-url': { type: 'string', default: 'http://localhost:5173/cryptoknit/' },
     quiet: { type: 'boolean', default: false },
 
@@ -35,7 +35,7 @@ const { values: args } = parseArgs({
 })
 
 if (args.help) {
-  console.log(`Usage: yarn brother:pull [--model KH-940] [--port PATH] [--out DIR] [--scale 8]
+  console.log(`Usage: yarn brother:pull [--model KH-940] [--port PATH] [--out DIR]
        yarn brother:pull --file MEMORY.dat [--model KH-940]
 Models: ${MODELS.join(', ')}`)
   process.exit(0)
@@ -43,7 +43,6 @@ Models: ${MODELS.join(', ')}`)
 
 const model = args.model as Model
 if (!MODELS.includes(model)) fail(`Unknown model ${model}; one of ${MODELS.join(', ')}`)
-const scale = Math.max(1, Math.min(32, Number(args.scale) || 8))
 mkdirSync(args.out!, { recursive: true })
 const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
 const base = join(args.out!, `${model.toLowerCase()}-${stamp}`)
@@ -58,20 +57,15 @@ function fail(message: string): never {
 const PALE = '#f2f2f2'
 const DARK = '#151515'
 
-function png(cells: Uint8Array, w: number, h: number, threads: string[], s: number): Buffer {
-  const big = new Uint8Array(w * s * h * s)
-  for (let y = 0; y < h * s; y++) {
-    for (let x = 0; x < w * s; x++) big[y * w * s + x] = cells[Math.floor(y / s) * w + Math.floor(x / s)]
-  }
-  const rgba = toRgba(big, threads)
-  return Buffer.from(UPNG.encode([rgba.buffer as ArrayBuffer], w * s, h * s, 0))
+/** One pixel per stitch. */
+function writePng(path: string, cells: Uint8Array, w: number, h: number, threads: string[]) {
+  const rgba = toRgba(cells, threads)
+  writeFileSync(path, Buffer.from(UPNG.encode([rgba.buffer as ArrayBuffer], w, h, 0)))
 }
 
-function writePng(path: string, cells: Uint8Array, w: number, h: number, threads: string[], s: number) {
-  writeFileSync(path, png(cells, w, h, threads, s))
-}
-
-async function report(memoryPath: string, mem: Inspection) {
+async function report(memoryPath: string, data: Uint8Array) {
+  const mem = inspectMemory(model, data)
+  const yarns = readYarns(model, data, mem.patterns.filter((p) => p.stitches.length))
   console.log(`\nMemory of the ${mem.model}: ${mem.size} bytes, saved to ${memoryPath}`)
   console.log(`  pattern table: ${mem.tableEntries} entries; free memory: ${mem.freeBytes} bytes`)
   if (mem.selected) console.log(`  selected: selector ${mem.selected.selector}, pattern ${mem.selected.pattern}`)
@@ -80,14 +74,14 @@ async function report(memoryPath: string, mem: Inspection) {
   for (const w of mem.warnings) console.log(`  ! ${w}`)
   if (!mem.patterns.length) console.log('\n  No patterns stored (901 and up).')
 
-  for (const p of mem.patterns) await reportPattern(p, mem)
+  for (const p of mem.patterns) await reportPattern(p, mem, yarns.get(p.number))
 
   const bad = mem.problems.length + mem.patterns.reduce((n, p) => n + p.problems.length, 0)
   console.log(bad ? `\n✗ ${bad} problem${bad > 1 ? 's' : ''} found.` : `\n✓ Memory checks out: table, pointers and every pattern are consistent.`)
 }
 
-/** The pattern in words and as a grid of characters, for reading without the machine. */
-function describe(p: StoredPattern, mem: Inspection, threads: string[], files: string[]): string {
+/** The pattern in words, for reading without the machine. */
+function describe(p: StoredPattern, mem: Inspection, threads: string[], noted: boolean, files: string[]): string {
   const rows = p.slots ? p.height / p.colors : p.height
   const lines = [
     `Pattern ${p.number}`,
@@ -97,8 +91,10 @@ function describe(p: StoredPattern, mem: Inspection, threads: string[], files: s
       ? `Height:     ${rows} rows of the picture = ${p.height} knitted rows (${p.colors} passes per row, one per color)`
       : `Height:     ${rows} rows`,
     `Colors:     ${p.slots ? p.colors : 2}${p.slots ? ', double bed (memo cycles ' + p.colors + '..1)' : ', single bed'}`,
-    ...(p.slots ? [] : ['            . = background (main yarn), # = contrast yarn']),
-    ...(p.slots ? threads.map((t, i) => `            ${i + 1} = color ${i + 1} (memo ${i + 1}), drawn ${t} in the PNGs`) : []),
+    ...threads.map((t, i) =>
+      p.slots ? `            ${i + 1} = color ${i + 1} (memo ${i + 1}): ${t}` : `            ${i ? 'contrast yarn' : 'background (main yarn)'}: ${t}`,
+    ),
+    `            ${noted ? 'the yarns noted in the memory by the app' : 'placeholder colors: no yarns noted in the memory for this pattern'}`,
     `Variations: ${mem.variations.length ? mem.variations.join(', ') : 'none'}`,
     `Selected:   ${mem.selected ? `selector ${mem.selected.selector}, pattern ${mem.selected.pattern}` : 'nothing'}`,
     `Stored:     ${p.bytes} bytes, ${p.offset}..${p.offset + p.bytes} bytes from the end of memory`,
@@ -106,15 +102,11 @@ function describe(p: StoredPattern, mem: Inspection, threads: string[], files: s
     `Check:      ${p.problems.length ? p.problems.join('; ') : 'OK (table entry, bounds and memo are consistent)'}${p.warnings.length ? `; note: ${p.warnings.join('; ')}` : ''}`,
     `Files:      ${files.map((f) => basename(f)).join(', ')}`,
     '',
-    `Top row first, as in the picture; the machine knits it from the bottom row up.`,
-    '',
-    asciiArt(p),
-    '',
   ]
   return lines.join('\n')
 }
 
-async function reportPattern(p: StoredPattern, mem: Inspection) {
+async function reportPattern(p: StoredPattern, mem: Inspection, yarns: Yarns | undefined) {
   const colorText = p.colors > 2 ? `${p.colors} colors (memo cycles ${p.colors}..1)` : '2 colors'
   console.log(`\nPattern ${p.number}: ${p.width} stitches × ${p.height} rows, ${colorText}, ${p.bytes} bytes at offset ${p.offset}`)
   for (const msg of p.problems) console.log(`  ✗ ${msg}`)
@@ -124,28 +116,21 @@ async function reportPattern(p: StoredPattern, mem: Inspection) {
   console.log(`  memo digits used: ${memoDigits.join(' ')}`)
 
   const name = `${base}-${p.number}`
-  // as knitted, one pixel per stitch (black = contrast yarn), and enlarged
-  writePng(`${name}.png`, Uint8Array.from(p.stitches), p.width, p.height, [PALE, DARK], 1)
-  writePng(`${name}-x${scale}.png`, Uint8Array.from(p.stitches), p.width, p.height, [PALE, DARK], scale)
-  const files = [`${name}.png`, `${name}-x${scale}.png`]
-  let cells = Uint8Array.from(p.stitches)
-  let height = p.height
-  let threads = [PALE, DARK]
-  if (p.slots) {
-    // multicolor: the picture, one row per pattern row (every row is knitted once per color)
-    height = p.height / p.colors
-    cells = p.slots
-    threads = DEFAULT_THREADS.slice(0, p.colors)
-    writePng(`${name}-colors-x${scale}.png`, cells, p.width, height, threads, scale)
-    files.push(`${name}-colors-x${scale}.png`)
-  }
-  writeFileSync(`${name}.txt`, describe(p, mem, threads, files))
+  const colors = p.slots ? p.colors : 2
+  // the picture, one pixel per stitch: a multicolor one has a row per pattern row (each is knitted once per color)
+  const cells = p.slots ?? Uint8Array.from(p.stitches)
+  const height = p.slots ? p.height / p.colors : p.height
+  const noted = yarns?.colors === colors
+  const threads = noted ? yarns.threads : p.slots ? DEFAULT_THREADS.slice(0, colors) : [PALE, DARK]
+  console.log(`  yarns: ${threads.join(' ')} (${noted ? 'noted in the memory' : 'placeholders, none noted'})`)
+  writePng(`${name}.png`, cells, p.width, height, threads)
+  const files = [`${name}.png`]
+  writeFileSync(`${name}.txt`, describe(p, mem, threads, noted, files))
   files.push(`${name}.txt`)
   console.log(`  wrote ${files.join(', ')}`)
   if (p.width <= 120 && height <= 80) console.log(asciiArt(p).replace(/^/gm, '    '))
   if (validSize(p.width, height)) {
-    const colors = p.slots ? p.colors : 2
-    const hash = await encodeState({ width: p.width, height, aspect: 1.5, cells, threads, colors })
+    const hash = await encodeState({ width: p.width, height, aspect: (noted && yarns.aspect) || 1.5, cells, threads, colors })
     console.log(`  open in the app: ${args['app-url']}#${hash}`)
   }
 }
@@ -154,7 +139,7 @@ async function reportPattern(p: StoredPattern, mem: Inspection) {
 
 if (args.file) {
   const data = new Uint8Array(readFileSync(args.file))
-  await report(args.file, inspectMemory(model, data))
+  await report(args.file, data)
   process.exit(0)
 }
 
@@ -202,7 +187,7 @@ const fdd = new FloppyEmulator(link, model, {
     const memoryPath = `${base}-track${track}.dat`
     writeFileSync(memoryPath, data)
     log(`track ${track} received, ${data.length} bytes`, true)
-    await report(memoryPath, inspectMemory(model, data))
+    await report(memoryPath, data)
     console.log(`\nCommand log: ${logPath}\n(Still listening: save again, or Ctrl-C to quit.)`)
   },
 })

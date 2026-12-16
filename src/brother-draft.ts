@@ -5,6 +5,7 @@ import type { Brother } from './machines/brother.ts'
 import { addPattern, emptyMemory, patternsIn, replacePattern, selectPattern } from './machines/brother/compose.ts'
 import { patternKey } from './machines/brother/library.ts'
 import { fromSlots } from './machines/brother/pattern.ts'
+import { writeYarns } from './machines/brother/yarns.ts'
 import type { KnitPattern } from './machines/types.ts'
 import { DEFAULT_ASPECT, DEFAULT_THREADS } from './pattern.ts'
 
@@ -29,6 +30,18 @@ export function hasUnloadedChanges(m: Brother): boolean {
   if (!d) return false
   const mem = m.library.memory()
   return !mem || mem.data.length !== d.data.length || mem.data.some((b, i) => b !== d.data[i])
+}
+
+/** Save the draft with the yarns of its patterns noted in it, so the machine keeps them too. */
+export function saveDraft(m: Brother, data: Uint8Array): Uint8Array {
+  let stamped = data
+  try {
+    stamped = writeYarns(m.model, data, patternsIn(m.model, data), (p) => m.library.metaFor(p))
+  } catch {
+    // a memory with problems is saved as it is (it can't be loaded anyway)
+  }
+  m.library.saveDraft(stamped)
+  return stamped
 }
 
 const asMachine = (kp: KnitPattern) => fromSlots(kp.width, kp.height, kp.indexes, kp.colors)
@@ -62,23 +75,32 @@ export function syncToDraft(m: Brother, kp: KnitPattern, number: number | null):
     const pattern = asMachine(kp)
     const stored = patternsIn(m.model, base)
     const existing = number === null ? undefined : stored.find((p) => p.number === number)
+    const meta = {
+      threads: (kp.threads ?? DEFAULT_THREADS).slice(0, kp.colors),
+      colors: kp.colors,
+      aspect: kp.aspect ?? DEFAULT_ASPECT,
+      width: kp.width,
+      height: kp.height,
+    }
     let data: Uint8Array
     if (existing) {
-      if (patternKey(existing) === patternKey(pattern)) return { number }
+      if (patternKey(existing) === patternKey(pattern)) {
+        // same stitches: only new yarns or stitch ratio make a change (they go in the memory too)
+        const known = m.library.metaFor(pattern)
+        const same = known && known.aspect === meta.aspect && known.threads.join() === meta.threads.join()
+        if (same) return { number }
+        m.library.rememberPattern(pattern, meta)
+        saveDraft(m, base)
+        return { number }
+      }
       data = replacePattern(m.model, base, number!, pattern).data
     } else {
       const r = addPattern(m.model, base, pattern)
       data = r.track.data
       number = r.number
     }
-    m.library.rememberPattern(pattern, {
-      threads: kp.threads ?? DEFAULT_THREADS.slice(0, kp.colors),
-      colors: kp.colors,
-      aspect: kp.aspect ?? DEFAULT_ASPECT,
-      width: kp.width,
-      height: kp.height,
-    })
-    m.library.saveDraft(data)
+    m.library.rememberPattern(pattern, meta)
+    saveDraft(m, data)
     return { number }
   } catch (e) {
     return { number, error: e instanceof Error ? e.message : String(e) }
@@ -92,7 +114,6 @@ export function syncToDraft(m: Brother, kp: KnitPattern, number: number | null):
 export function memoryToSend(m: Brother, kp: KnitPattern, number: number | null): { data: Uint8Array; number: number } | { error: string } {
   const r = syncToDraft(m, kp, number)
   if (r.error || r.number === null) return { error: r.error ?? 'Not in memory' }
-  const data = selectPattern(m.model, working(m)!.data, r.number).data
-  m.library.saveDraft(data)
+  const data = saveDraft(m, selectPattern(m.model, working(m)!.data, r.number).data)
   return { data, number: r.number }
 }

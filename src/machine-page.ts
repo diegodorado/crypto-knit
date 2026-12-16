@@ -5,8 +5,8 @@
 //            patterns), each pattern marked against the machine; Load (551), then knitting
 // A machine without a memory to pull (Passap) has Connection and a plain Send.
 import { Brother, type BrotherEvent } from './machines/brother.ts'
-import { bytesNeeded, deletePattern, emptyMemory, selectPattern, selectedNumber } from './machines/brother/compose.ts'
-import { hasUnloadedChanges, syncToDraft, working } from './brother-draft.ts'
+import { bytesNeeded, deletePattern, emptyMemory, freeBytes, selectPattern, selectedNumber } from './machines/brother/compose.ts'
+import { hasUnloadedChanges, saveDraft, syncToDraft, working } from './brother-draft.ts'
 import { patternKey } from './machines/brother/library.ts'
 import { discErrorsHtml } from './machines/brother/errors.ts'
 import { asciiArt, inspectMemory, type Inspection, type StoredPattern } from './machines/brother/inspect.ts'
@@ -35,8 +35,8 @@ export interface MachinePageOptions {
   setEditing(n: number | null): void
   /** Put the canvas's latest change into the draft now (it's otherwise a moment later). */
   flush(): void
-  /** Put a stored pattern on the canvas, as that number. */
-  openInEditor(p: EditorPattern, label: string, number: number): void
+  /** Put a stored pattern on the canvas, as that number; `stay` keeps this page open. */
+  openInEditor(p: EditorPattern, label: string, number: number, stay?: boolean): void
   /** A blank canvas, the same size and colors, as a new number. */
   newPattern(): void
   /** Connection or memory changed: the toolbar and status bar follow. */
@@ -99,6 +99,18 @@ export function createMachinePage(o: MachinePageOptions) {
   /** The error list stays open across redraws. */
   let errorsOpen = false
   let quietTimer = 0
+  const openPattern = (p: StoredPattern, b: Brother, stay = false) => {
+    const pic = picture(p, b)
+    // the editor has 4 slots: the pattern's yarns, then defaults it doesn't use
+    const threads = [...pic.threads, ...DEFAULT_THREADS.filter((t) => !pic.threads.includes(t))].slice(0, SLOTS)
+    o.openInEditor(
+      { width: p.width, height: pic.height, cells: Uint8Array.from(pic.cells), threads, colors: pic.colors, aspect: pic.aspect },
+      `pattern ${p.number} from the ${b.model} memory`,
+      p.number,
+      stay,
+    )
+  }
+
   /** The memories shown, for the previews and actions: the machine's and the one to send. */
   let shown: { machine: Inspection | null; send: Inspection | null } = { machine: null, send: null }
 
@@ -298,10 +310,12 @@ export function createMachinePage(o: MachinePageOptions) {
            <div class="do"><button data-act="discard" class="quiet">Discard changes</button></div>`
         : `<p class="ok">Same as the machine.</p>`
     const cards = r ? r.patterns.map((p, i) => card(m, p, i, r)).join('') : ''
-    const used = r ? r.size - 288 - r.freeBytes : 0
+    // free for patterns added here: past the table and the yarns kept in memory
+    const free = w ? freeBytes(m.model, w.data) : 0
+    const used = r ? r.size - 288 - free : 0
     const problems = r ? r.problems.length + r.patterns.reduce((n, p) => n + p.problems.length, 0) : 0
     const summary = r
-      ? `<p class="note">${plural(r.patterns.length, 'pattern')} · ${kb(used)} used, ${kb(r.freeBytes)} free${r.variations.length ? ` · ${esc(r.variations.join(', '))}` : ''}</p>
+      ? `<p class="note">${plural(r.patterns.length, 'pattern')} · ${kb(used)} used, ${kb(free)} free${r.variations.length ? ` · ${esc(r.variations.join(', '))}` : ''}</p>
          ${progressBar(used, r.size - 288)}
          ${problems ? `<p class="error">✗ ${plural(problems, 'problem')}: fix or delete before loading${r.problems.length ? ` (${esc(r.problems.join('; '))})` : ''}</p>` : ''}`
       : ''
@@ -339,19 +353,20 @@ export function createMachinePage(o: MachinePageOptions) {
     const pattern = fromSlots(kp.width, kp.height, kp.indexes, kp.colors)
     const n = o.editing()
     const s = link(m)
-    const size = `${kp.width} × ${kp.height}, ${plural(kp.colors, 'color')}, ${kb(bytesNeeded(pattern))}`
+    const needed = bytesNeeded(pattern, m.model)
+    const size = `${kp.width} × ${kp.height}, ${plural(kp.colors, 'color')}, ${kb(needed)}`
     if (n !== null && r?.patterns.some((p) => p.number === n)) {
       return `<div class="do canvasLine"><p>On the canvas: <b>${n}</b> (${size})</p><button data-act="new" class="quiet">New pattern</button></div>
         ${s.syncError ? `<p class="warn">The canvas's last change doesn't fit, so ${n} keeps the one before: ${esc(s.syncError)}</p>` : ''}`
     }
-    const free = r ? r.freeBytes : inspectMemory(m.model, emptyMemory(m.model)).freeBytes
-    const fits = bytesNeeded(pattern) <= free && pattern.height <= 999
+    const free = freeBytes(m.model, working(m)?.data ?? emptyMemory(m.model))
+    const fits = needed <= free && pattern.height <= 999
     const used = new Set(r?.patterns.map((p) => p.number) ?? [])
     let next = 901
     while (used.has(next)) next++
     return `<div class="do canvasLine"><p>The canvas (${size}) isn't in it yet.</p>
       <button data-act="add" ${fits ? '' : 'disabled'}>Add as ${next}</button>
-      ${fits ? '' : `<span class="warn">doesn't fit: ${pattern.height > 999 ? `${pattern.height} knitted rows, the machine takes 999` : `needs ${kb(bytesNeeded(pattern))}, ${kb(free)} free`}</span>`}</div>
+      ${fits ? '' : `<span class="warn">doesn't fit: ${pattern.height > 999 ? `${pattern.height} knitted rows, the machine takes 999` : `needs ${kb(needed)}, ${kb(free)} free`}</span>`}</div>
       ${fits ? '' : `<p class="note">Too big for the memory: <button data-act="sendAlone" class="quiet" ${m.connected ? '' : 'disabled'}>send the canvas alone</button> instead, over as many tracks as it needs (it replaces every pattern in the machine).</p>`}`
   }
 
@@ -525,7 +540,8 @@ export function createMachinePage(o: MachinePageOptions) {
         case 'load': {
           o.flush()
           const now = working(b!)
-          if (now) b!.loadMemory(now.data)
+          // the yarns go along, noted in the memory (a memory pulled without them gets them here)
+          if (now) b!.loadMemory(saveDraft(b!, now.data))
           break
         }
         case 'sendAlone':
@@ -534,9 +550,18 @@ export function createMachinePage(o: MachinePageOptions) {
         case 'stopLoad':
           s.load = null
           break
-        case 'discard':
-          if (confirm('Discard the changes the machine doesn’t have yet?')) b!.library.clearDraft()
+        case 'discard': {
+          if (!confirm('Discard the changes the machine doesn’t have yet?')) break
+          // the canvas's latest strokes go into the draft first, so none lands after the discard
+          o.flush()
+          b!.library.clearDraft()
+          // the canvas follows: its pattern as the machine has it, or unbound if it was new here
+          const n = o.editing()
+          const p = n === null ? undefined : shown.machine?.patterns.find((q) => q.number === n)
+          if (p) openPattern(p, b!, true)
+          else o.setEditing(null)
           break
+        }
         case 'add': {
           const r = syncToDraft(b!, o.getPattern(), null)
           if (r.error) throw new Error(r.error)
@@ -548,24 +573,15 @@ export function createMachinePage(o: MachinePageOptions) {
           return
         case 'delete':
           if (!confirm(`Delete pattern ${number}? It leaves the machine on the next load.`)) break
-          b!.library.saveDraft(deletePattern(b!.model, w!.data, number).data)
+          saveDraft(b!, deletePattern(b!.model, w!.data, number).data)
           if (o.editing() === number) o.setEditing(null)
           break
         case 'select':
-          b!.library.saveDraft(selectPattern(b!.model, w!.data, number).data)
+          saveDraft(b!, selectPattern(b!.model, w!.data, number).data)
           break
-        case 'open': {
-          const p = shown.send!.patterns[Number(btn.dataset.pattern)]
-          const pic = picture(p, b!)
-          // the editor has 4 slots: the pattern's yarns, then defaults it doesn't use
-          const threads = [...pic.threads, ...DEFAULT_THREADS.filter((t) => !pic.threads.includes(t))].slice(0, SLOTS)
-          o.openInEditor(
-            { width: p.width, height: pic.height, cells: Uint8Array.from(pic.cells), threads, colors: pic.colors, aspect: pic.aspect },
-            `pattern ${p.number} from the ${b!.model} memory`,
-            p.number,
-          )
+        case 'open':
+          openPattern(shown.send!.patterns[Number(btn.dataset.pattern)], b!)
           return
-        }
         case 'text': {
           const p = shown.send!.patterns[Number(btn.dataset.pattern)]
           const pic = picture(p, b!)

@@ -4,6 +4,7 @@ import { GUIDES, type ModelGuide } from './brother/guide.ts'
 import { MachineLibrary, type KeyValue, type SavedMemory } from './brother/library.ts'
 import { buildTracks, fromSlots, verifyTracks } from './brother/pattern.ts'
 import { inspectMemory } from './brother/inspect.ts'
+import { readYarns } from './brother/yarns.ts'
 import { MODELS, Track, isPageModel, type Model } from './brother/track.ts'
 import type { KnitPattern, Machine, StatusFn } from './types.ts'
 
@@ -108,6 +109,13 @@ export class Brother implements Machine {
       },
       trackReceived: (data) => {
         const memory = this.library.saveMemory(data, 'pulled')
+        // the yarns noted in the memory win over what this browser remembers (or doesn't)
+        const patterns = inspectMemory(this.model, data).patterns.filter((p) => p.stitches.length)
+        const yarns = readYarns(this.model, data, patterns)
+        for (const p of patterns) {
+          const y = yarns.get(p.number)
+          if (y) this.library.rememberPattern(p, y, y.track, y.tracks)
+        }
         // the machine's memory is what's true now: changes not loaded are dropped (the app asks first)
         this.library.clearDraft()
         this.endPull()

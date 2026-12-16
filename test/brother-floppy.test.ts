@@ -26,6 +26,7 @@ import { KnittingMachineSim, wire } from './km-sim.ts'
 import { inspectMemory } from '../src/machines/brother/inspect.ts'
 import { MachineLibrary, memoryStorage, patternKey } from '../src/machines/brother/library.ts'
 import { findInMemory, hasUnloadedChanges, memoryToSend, syncToDraft, working } from '../src/brother-draft.ts'
+import { readYarns, reservedBytes, YARNS_AT } from '../src/machines/brother/yarns.ts'
 import {
   addPattern,
   deletePattern,
@@ -606,6 +607,73 @@ async function testBrotherLoadMemory() {
   assert.deepEqual(back.patterns.map((p) => [p.number, p.width]), [[901, 20], [902, 36], [903, 60]])
 }
 
+/** The yarns travel in the memory: noted on every draft, read back on a pull by another browser. */
+async function testYarnsInMemory() {
+  const model = 'KH-940'
+  const here = new Brother(() => {}, model, memoryStorage())
+  const a = { ...picture(24, 10, 2), threads: ['#ffffff', '#112233'], aspect: 1.5 }
+  const b = { ...picture(40, 16, 3), threads: ['#ff0000', '#00ff00', '#0000ff'], aspect: 0.8 }
+  syncToDraft(here, a, null)
+  syncToDraft(here, b, null)
+  const draft = working(here)!.data
+  const stored = inspectMemory(model, draft).patterns
+  let noted = readYarns(model, draft, stored)
+  assert.deepEqual(noted.get(901)?.threads, a.threads)
+  assert.deepEqual(noted.get(902)?.threads, b.threads)
+  assert.equal(noted.get(902)?.aspect, 0.8)
+  // the note doesn't trouble the memory check
+  assert.deepEqual(inspectMemory(model, draft).problems, [])
+
+  // new yarns on the same stitches are a change to load, noted too
+  syncToDraft(here, { ...a, threads: ['#ffffff', '#445566'] }, 901)
+  noted = readYarns(model, working(here)!.data, stored)
+  assert.deepEqual(noted.get(901)?.threads, ['#ffffff', '#445566'])
+
+  // loaded here, pulled by a browser that never saw these patterns: the machine's note wins
+  const { port, km, close } = fakePort(model)
+  await here.connect(port)
+  here.loadMemory(working(here)!.data)
+  const loaded = await km.loadTrack(1)
+  await here.disconnect()
+  close()
+  const there = new Brother(() => {}, model, memoryStorage())
+  const other = fakePort(model)
+  await there.connect(other.port)
+  there.pull()
+  await other.km.saveTrack(loaded)
+  await there.disconnect()
+  other.close()
+  const back = inspectMemory(model, there.library.memory()!.data).patterns
+  assert.deepEqual(there.library.metaFor(back[0])?.threads, ['#ffffff', '#445566'])
+  assert.deepEqual(there.library.metaFor(back[1])?.threads, b.threads)
+  assert.equal(there.library.metaFor(back[1])?.aspect, 0.8)
+
+  // a damaged note is ignored
+  const damaged = loaded.data.slice()
+  damaged[YARNS_AT + 9] ^= 0xff
+  assert.equal(readYarns(model, damaged, back).size, 0)
+  // a pattern changed on the machine loses its note, the others keep theirs
+  const changed = loaded.data.slice()
+  changed[changed.length - back[1].offset - 1] ^= 0x01
+  const after = inspectMemory(model, changed).patterns
+  noted = readYarns(model, changed, after)
+  assert.deepEqual([...noted.keys()], [901])
+
+  // patterns added here never reach the note's place, however many
+  let mem = emptyMemory(model)
+  for (;;) {
+    try {
+      mem = addPattern(model, mem, fromSlots(200, 60, picture(200, 60, 2).indexes, 2)).track.data
+    } catch {
+      break
+    }
+  }
+  const t = new Track(model, mem)
+  const n = inspectMemory(model, mem).patterns.length
+  assert.ok(n > 5)
+  assert.ok(t.size - t.availableOffset() >= reservedBytes(model, n))
+}
+
 /** The canvas as a numbered pattern of the draft: added, changed in place, a new one, found again. */
 async function testCanvasDraft() {
   const brother = new Brother(() => {}, 'KH-940', memoryStorage())
@@ -682,6 +750,7 @@ for (const t of [
   testComposeEdits,
   testBrotherLoadMemory,
   testCanvasDraft,
+  testYarnsInMemory,
 ]) {
   const start = Date.now()
   await t()
