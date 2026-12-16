@@ -195,7 +195,7 @@ port.on('error', (e) => log(`serial error: ${e.message}`, true))
 const fdd = new FloppyEmulator(link, model, {
   log: (level, message) => log(`${level}: ${message}`, level !== 'debug' || !args.quiet),
   command: (cmd, sector) => log(`← ${JSON.stringify(cmd)}${sector >= 0 ? ` (sector ${sector})` : ''}`),
-  progress: (track, got, total) => process.stdout.write(`\r  receiving track ${track}: ${got}/${total} sectors `),
+  receiving: (track, got, total) => process.stdout.write(`\r  receiving track ${track}: ${got}/${total} sectors `),
   trackReceived: async (data, track) => {
     const memoryPath = `${base}-track${track}.dat`
     writeFileSync(memoryPath, data)

@@ -12,6 +12,12 @@ export interface ModelGuide {
   loadText?: string
   /** Shown with the load keys. */
   loadNote?: string
+  /**
+   * Saving the machine's memory to the "floppy" (user guide p. 75): keys, then the machine shows
+   * the track it will save to, then `confirm`. null: see `saveText`.
+   */
+  save: { keys: string[]; confirm: string[] } | null
+  saveText?: string
   /** Rough load time of a full track. */
   loadTime: string
   /** After the beep: how to get to knitting. */
@@ -25,6 +31,7 @@ export const GUIDES: Record<Model, ModelGuide> = {
     socket: 'on the back of the machine, toward the right',
     load: (n) => ['CE', '551', 'STEP', String(n), 'STEP'],
     loadNote: 'Loading track 1 erases the patterns 901 and up stored in the machine.',
+    save: { keys: ['CE', '552', 'STEP'], confirm: ['STEP'] },
     loadTime: 'a few seconds',
     select: {
       text: 'The pattern is set up on selector 2, centered on the needle bed (change it as usual if you like). Knit as usual.',
@@ -35,6 +42,7 @@ export const GUIDES: Record<Model, ModelGuide> = {
     socket: 'on the back of the machine, toward the right',
     load: (n) => ['CE', '551', 'STEP', String(n), 'STEP'],
     loadNote: 'Loading track 1 erases the patterns 901 and up stored in the machine.',
+    save: { keys: ['CE', '552', 'STEP'], confirm: ['STEP'] },
     loadTime: 'about 42 seconds',
     select: {
       text: 'The pattern is set up on selector 2, centered on the needle bed (change it as usual if you like). Knit as usual.',
@@ -45,6 +53,8 @@ export const GUIDES: Record<Model, ModelGuide> = {
     socket: 'under the cover on top of the machine',
     before: { text: 'If the machine is in Mode 999, change to Mode 990:', keys: ['990', 'M'] },
     load: (n) => ['551', 'M', String(n), 'M'],
+    save: null,
+    saveText: 'Run "save to floppy" (552) as your Instruction Book shows.',
     loadNote: 'Loading track 1 erases the patterns 901 and up stored in the machine.',
     loadTime: 'about 42 seconds',
     select: { text: 'Select pattern 901, then knit as usual:', keys: ['M', '901', 'M'] },
@@ -53,6 +63,8 @@ export const GUIDES: Record<Model, ModelGuide> = {
   'KH-965i': {
     socket: 'under the cover on top of the machine',
     load: (n) => ['551', 'STEP', String(n), 'STEP', '901', 'STEP', 'STEP'],
+    save: null,
+    saveText: 'Run "save to floppy" as your Instruction Book shows.',
     loadNote:
       'Write down the pattern number that flashes before the last STEP: it is the number the pattern gets. Patterns already in the machine stay; if there is no room, delete one first (Instruction Book p. 27).',
     loadTime: 'a few seconds to a minute, by pattern size',
@@ -64,6 +76,8 @@ export const GUIDES: Record<Model, ModelGuide> = {
   'KH-970': {
     socket: 'on the side of the CB-1',
     load: null,
+    save: null,
+    saveText: 'Run "save to floppy" as your Instruction Book shows.',
     loadText: 'Load page 1, pattern 901, from floppy disc (Instruction Book p. 93).',
     loadNote:
       'Patterns already in the machine stay; if there is no room, delete one first (Instruction Book p. 36).',

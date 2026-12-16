@@ -24,6 +24,7 @@ import { Brother, type BrotherEvent } from '../src/machines/brother.ts'
 import type { KnitPattern } from '../src/machines/types.ts'
 import { KnittingMachineSim, wire } from './km-sim.ts'
 import { inspectMemory } from '../src/machines/brother/inspect.ts'
+import { MachineLibrary, memoryStorage, patternKey } from '../src/machines/brother/library.ts'
 
 const dump = (n: number) =>
   new Uint8Array(readFileSync(new URL(`fixtures/kh930/file-0${n}.dat`, import.meta.url)))
@@ -422,7 +423,7 @@ function fakePort(model: Model) {
 
 async function testBrotherOverSerial() {
   const kp = picture(30, 90, 3)
-  const brother = new Brother(() => {}, 'KH-930')
+  const brother = new Brother(() => {}, 'KH-930', memoryStorage())
   const events: BrotherEvent['type'][] = []
   brother.listen((e) => events.push(e.type))
   const { port, km, close } = fakePort('KH-930')
@@ -438,6 +439,62 @@ async function testBrotherOverSerial() {
     assert.ok(events.includes(type), `event ${type}`)
   }
   assert.equal(events.filter((e) => e === 'loaded').length, n)
+}
+
+// ---- what the browser remembers ----
+
+/** Yarns sent with a pattern come back with it after a pull, whatever number the machine gave it. */
+function testLibraryMeta() {
+  const lib = new MachineLibrary('KH-940', memoryStorage())
+  const kp = picture(40, 30, 3)
+  const tracks = buildTracks('KH-940', fromSlots(40, 30, kp.indexes, 3))
+  lib.rememberSent(tracks, { threads: ['#111111', '#ff0000', '#00ff00', '#0000ff'], colors: 3, aspect: 1.25, width: 40, height: 30 })
+  const back = inspectMemory('KH-940', tracks[0].data).patterns[0]
+  const meta = lib.metaFor(back)!
+  assert.deepEqual(meta.threads, ['#111111', '#ff0000', '#00ff00'])
+  assert.equal(meta.aspect, 1.25)
+  assert.equal(meta.tracks, 1)
+  // one stitch different: a different pattern, nothing remembered
+  const other = { ...back, stitches: Uint8Array.from(back.stitches) }
+  other.stitches[0] ^= 1
+  assert.notEqual(patternKey(other), patternKey(back))
+  assert.equal(lib.metaFor(other), undefined)
+  // the memory image survives a round trip through storage
+  lib.saveMemory(tracks[0].data, 'loaded')
+  const mem = lib.memory()!
+  assert.deepEqual(mem.data, tracks[0].data)
+  assert.equal(mem.source, 'loaded')
+}
+
+/** The app's path for a pull: Brother over a fake port, the KM saves (552), the memory is kept. */
+async function testBrotherPull() {
+  const storage = memoryStorage()
+  const brother = new Brother(() => {}, 'KH-940', storage)
+  const types: string[] = []
+  brother.listen((e) => types.push(e.type))
+  const { port, km, close } = fakePort('KH-940')
+  await brother.connect(port)
+  // a pattern sent earlier, then the machine's memory pulled back
+  const kp = { ...picture(30, 20, 2), threads: ['#eeeeee', '#aa0000'], aspect: 1.4 }
+  await brother.send(kp)
+  const [t] = buildTracks('KH-940', fromSlots(30, 20, kp.indexes, 2))
+  brother.pull()
+  assert.ok(brother.isPulling)
+  await km.command('A00\r') // the machine checks the disc; nothing is refused while pulling
+  km.send(Uint8Array.of(13))
+  await km.rx.read(12, 2000)
+  await km.saveTrack(t)
+  await brother.disconnect()
+  close()
+  assert.ok(!brother.isPulling)
+  assert.ok(types.includes('pulling') && types.includes('receiving') && types.includes('pulled'), types.join())
+  const mem = brother.library.memory()!
+  assert.equal(mem.source, 'pulled')
+  assert.deepEqual(mem.data, t.data)
+  const p = inspectMemory('KH-940', mem.data).patterns[0]
+  assert.deepEqual(brother.library.metaFor(p)?.threads, ['#eeeeee', '#aa0000'])
+  // and the same storage gives it to a new Brother (a reload of the page)
+  assert.deepEqual(new Brother(() => {}, 'KH-940', storage).library.memory()!.data, t.data)
 }
 
 for (const t of [
@@ -456,6 +513,8 @@ for (const t of [
   testInspectRealDumps,
   testInspectFindsProblems,
   testBrotherOverSerial,
+  testLibraryMeta,
+  testBrotherPull,
 ]) {
   const start = Date.now()
   await t()

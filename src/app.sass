@@ -509,6 +509,83 @@ $status-height: 28px
     border-radius: 4px
     font: 14px Inconsolata
     text-align: center
+  // a button kept at the left end of the dialog's action row
+  .actions .left
+    margin-right: auto
+  // machine memory: the pull box, a summary, then one card per stored pattern
+  .dialog.memory
+    width: min(640px, calc(100vw - 32px))
+    > .actions
+      position: sticky
+      bottom: -20px
+      margin: 16px -20px -20px
+      padding: 12px 20px
+      background: #111
+      border-top: 1px solid #333
+    p
+      margin: 0 0 6px
+      font-size: 15px
+      line-height: 1.45
+    .note
+      font-size: 14px
+      opacity: 0.7
+    .ok
+      color: #38ee88
+      font-size: 14px
+    .warn
+      color: #ffcc55
+    .error
+      color: #ff5555
+      font-size: 14px
+    .do
+      display: flex
+      align-items: center
+      flex-wrap: wrap
+      gap: 12px
+      margin: 6px 0
+    .progress
+      height: 6px
+      margin: 6px 0 4px
+      border: 1px solid #555
+      span
+        display: block
+        height: 100%
+        background: #38ee88
+        transition: width 0.2s
+    ol.guide.pull > li
+      border-top: none
+      padding-top: 4px
+  .pullBox, .memSummary
+    padding: 10px 0
+    border-top: 1px solid #333
+  ul.memPatterns
+    border-top: 1px solid #333
+  li.memPattern
+    display: flex
+    gap: 16px
+    align-items: flex-start
+    padding: 12px 0
+    border-bottom: 1px solid #333
+    canvas
+      flex: none
+      image-rendering: pixelated
+      border: 1px solid #555
+    .info
+      flex: 1
+      min-width: 0
+    h3
+      margin: 0 0 4px
+      font-size: 18px
+      font-weight: normal
+    .yarns
+      display: flex
+      align-items: center
+      gap: 4px
+      font-size: 14px
+      opacity: 0.85
+      .swatch
+        width: 16px
+        height: 16px
   #connectTrouble
     p
       margin: 4px 0
@@ -834,3 +911,30 @@ $canvas-bottom: $status-height + 16px
   input[type="file"] 
     display: none
 
+
+// "Got an error on the machine?": the E numbers from the user guide, what each means here
+.modal details.discErrors
+  margin: 8px 0
+  summary
+    cursor: pointer
+    color: #ffcc55
+    font-size: 15px
+  ul
+    margin: 8px 0
+  li
+    display: flex
+    gap: 8px
+    align-items: flex-start
+    padding: 6px 0
+    border-top: 1px solid #333
+    kbd
+      flex: none
+      margin: 0
+    div
+      flex: 1
+    p
+      margin: 0 0 2px
+      font-size: 14px
+      opacity: 1
+    p.todo
+      opacity: 0.7

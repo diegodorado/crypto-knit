@@ -192,8 +192,21 @@
         <ol id="connectSteps" class="guide"></ol>
         <div id="connectTrouble" class="hint"></div>
         <div class="actions">
+          <button id="connectMemoryBtn" class="left">Machine memory</button>
           <button id="connectDisconnectBtn" hidden>Disconnect</button>
           <button id="connectCloseBtn" class="primary">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- what is in the Brother's memory: pulled with 552, previewed (src/memory-view.ts) -->
+    <div id="memoryModal" class="modal" hidden>
+      <div class="dialog memory" role="dialog" aria-labelledby="memoryTitle">
+        <h2 id="memoryTitle">Machine memory</h2>
+        <div id="memoryBody"></div>
+        <div class="actions">
+          <button id="memoryDownloadBtn" class="left">Download memory (.dat)</button>
+          <button id="memoryCloseBtn" class="primary">Close</button>
         </div>
       </div>
     </div>

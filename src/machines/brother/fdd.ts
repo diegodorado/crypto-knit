@@ -34,6 +34,8 @@ export interface FddEvents {
   command?(command: string, sector: number): void
   progress?(track: number, sectorsSent: number, sectorsTotal: number): void
   trackLoaded?(track: number): void
+  /** The KM is saving its memory: sectors of `track` received so far. */
+  receiving?(track: number, sectorsGot: number, sectorsTotal: number): void
   /** The KM wrote every sector of a track (saved its memory to "disk"). */
   trackReceived?(data: Uint8Array, track: number): void
   /** Wrong model detected; tracks were cleared. */
@@ -254,7 +256,7 @@ export class FloppyEmulator {
     w.data.set(data, (sector % spt) * SECTOR_SIZE)
     w.got.add(sector % spt)
     await this.send(OK)
-    this.events.progress?.(track, w.got.size, spt)
+    this.events.receiving?.(track, w.got.size, spt)
     if (w.got.size === spt) {
       this.log('info', `Track ${track}: all ${spt} sectors received`)
       this.written.delete(track)

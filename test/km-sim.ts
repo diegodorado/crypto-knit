@@ -23,7 +23,7 @@ export class KnittingMachineSim {
    */
   constructor(
     readonly model: Model,
-    private send: (bytes: Uint8Array) => void,
+    readonly send: (bytes: Uint8Array) => void,
     readonly rx: BufferedLink,
   ) {}
 

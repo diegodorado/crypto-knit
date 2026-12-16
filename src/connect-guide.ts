@@ -2,6 +2,7 @@
 // Choose port and Send pattern where they go, following what the machine does as it does it.
 import type { Brother, BrotherEvent } from './machines/brother.ts'
 import type { KnitPattern } from './machines/types.ts'
+import { discErrorsHtml } from './machines/brother/errors.ts'
 
 interface State {
   ready: { tracks: number; width: number; height: number; colors: number } | null
@@ -35,6 +36,8 @@ export interface ConnectGuideOptions {
   connect(machine: Brother): Promise<boolean>
   /** Connection changed: the toolbar follows. */
   changed(): void
+  /** Open the machine memory view. */
+  openMemory(machine: Brother): void
 }
 
 export function createConnectGuide(o: ConnectGuideOptions) {
@@ -43,11 +46,14 @@ export function createConnectGuide(o: ConnectGuideOptions) {
   const trouble = o.modal.querySelector<HTMLElement>('#connectTrouble')!
   const disconnectBtn = o.modal.querySelector<HTMLButtonElement>('#connectDisconnectBtn')!
   const closeBtn = o.modal.querySelector<HTMLButtonElement>('#connectCloseBtn')!
+  const memoryBtn = o.modal.querySelector<HTMLButtonElement>('#connectMemoryBtn')!
 
   const states = new Map<string, State>()
   let machine: Brother | null = null
   let quietTimer = 0
   let quiet = false
+  /** The error list stays open across redraws. */
+  let errorsOpen = false
 
   const state = (m: Brother) => {
     if (!states.has(m.id)) states.set(m.id, fresh())
@@ -63,6 +69,10 @@ export function createConnectGuide(o: ConnectGuideOptions) {
       case 'disconnected':
         s.talking = false
         s.progress = null
+        break
+      case 'pulling':
+        // the tracks sent before are dropped while the machine saves to us
+        Object.assign(s, fresh())
         break
       case 'ready':
         Object.assign(s, fresh(), { ready: e })
@@ -195,14 +205,12 @@ export function createConnectGuide(o: ConnectGuideOptions) {
       })
       .join('')
 
-    const tips = [
-      `A flashing error on the machine: turn it off, check the cable, turn it on, and press Send again.`,
-      `Unplug the cable from the machine only with the machine off.`,
-    ]
     trouble.innerHTML =
       (s.error ? `<p class="error">${esc(s.error)}</p>` : '') +
-      tips.map((t) => `<p>${t}</p>`).join('') +
+      discErrorsHtml() +
+      `<p>Unplug the cable from the machine only with the machine off.</p>` +
       (connected && s.lastCommand ? `<p class="trace">Last from the machine: <code>${esc(s.lastCommand)}</code></p>` : '')
+    trouble.querySelector('details')!.open = errorsOpen
     disconnectBtn.hidden = !connected
   }
 
@@ -255,7 +263,14 @@ export function createConnectGuide(o: ConnectGuideOptions) {
     o.changed()
     if (machine) render()
   })
+  // toggle doesn't bubble: listen on the way down
+  trouble.addEventListener('toggle', (e) => (errorsOpen = (e.target as HTMLDetailsElement).open), true)
   closeBtn.addEventListener('click', () => close())
+  memoryBtn.addEventListener('click', () => {
+    const m = machine
+    close()
+    if (m) o.openMemory(m)
+  })
   o.modal.addEventListener('click', (e) => {
     if (e.target === o.modal) close()
   })

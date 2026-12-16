@@ -36,6 +36,7 @@ import { Passap } from './machines/passap.ts'
 import { Brother, BROTHER_MODELS } from './machines/brother.ts'
 import type { KnitPattern, Machine, StatusLevel } from './machines/types.ts'
 import { createConnectGuide } from './connect-guide.ts'
+import { createMemoryView } from './memory-view.ts'
 import {
   DEFAULT_THREADS,
   DEFAULT_CATALOG,
@@ -761,7 +762,7 @@ const restore = (s: Snapshot) => {
 /** Undo (or redo); not while resizing or in the middle of a stroke. */
 const stepHistory = (redo: boolean) => {
   // not inside a dialog: the import dialog has its own Cancel
-  if (sizeStart || mouseDown || !clearModal.hidden || !importModal.hidden || connectGuide.isOpen) return
+  if (sizeStart || mouseDown || !clearModal.hidden || !importModal.hidden || connectGuide.isOpen || memoryView.isOpen) return
   closeThreadPicker()
   const s = redo ? undoHistory.redo(snapshot()) : undoHistory.undo(snapshot())
   if (s) restore(s)
@@ -876,7 +877,7 @@ const EXPORT_ACTIONS: Record<string, () => void> = {
   preview: onExportClick,
 }
 
-const getPattern = (): KnitPattern => ({ width, height, indexes: cells.slice(), colors })
+const getPattern = (): KnitPattern => ({ width, height, indexes: cells.slice(), colors, threads: threads.slice(0, colors), aspect })
 
 const updateSerialBtn = () => {
   serialBtn.dataset.tooltip =
@@ -906,23 +907,42 @@ const updatePatternInfo = () => {
   ].join(' · ')
 }
 
+/** Ask for a serial port and connect a Brother to it; false if no port was picked. */
+const connectBrother = async (m: Brother) => {
+  if (!navigator.serial) return false
+  let port: SerialPort
+  try {
+    port = await navigator.serial.requestPort({ filters: (m as Machine).portFilters })
+  } catch {
+    return false // no port picked
+  }
+  await m.connect(port)
+  return true
+}
+
+const brothers = machines.filter((m): m is Brother => m instanceof Brother)
+
+// what is in the machine: pulled from it, previewed with the yarns it was sent with
+const memoryView = createMemoryView({
+  modal: $('memoryModal'),
+  machines: brothers,
+  connect: connectBrother,
+  openInEditor(p, label) {
+    checkpoint()
+    restore({ ...p, held: null })
+    setStatus(`Opened ${label}`)
+  },
+  changed: updateSerialBtn,
+})
+
 // Brother: the plug button opens the step-by-step guide, which has Choose port and Send in it
 const connectGuide = createConnectGuide({
   modal: $('connectModal'),
-  machines: machines.filter((m): m is Brother => m instanceof Brother),
+  machines: brothers,
   getPattern,
-  async connect(m) {
-    if (!navigator.serial) return false
-    let port: SerialPort
-    try {
-      port = await navigator.serial.requestPort({ filters: (m as Machine).portFilters })
-    } catch {
-      return false // no port picked
-    }
-    await m.connect(port)
-    return true
-  },
+  connect: connectBrother,
   changed: updateSerialBtn,
+  openMemory: (m) => memoryView.open(m),
 })
 
 const onSerialClick = async () => {
@@ -1980,6 +2000,10 @@ const init = () => {
       connectGuide.close()
       return
     }
+    if (memoryView.isOpen) {
+      memoryView.close()
+      return
+    }
     if (!importModal.hidden) {
       cancelImport()
       return
@@ -2139,7 +2163,7 @@ const init = () => {
         stepHistory(e.code === 'KeyY' || e.shiftKey)
         return
       }
-      if (!importModal.hidden || !clearModal.hidden || connectGuide.isOpen) return
+      if (!importModal.hidden || !clearModal.hidden || connectGuide.isOpen || memoryView.isOpen) return
       const digit = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code)
       if (digit !== -1 && digit < colors) changePaletteIndex(digit)
       else if (e.code === 'KeyP') setTool('pencil')

@@ -7,6 +7,10 @@ export interface KnitPattern {
   indexes: Uint8Array
   /** How many colors it is knitted with (2..4), whether or not every one is used. */
   colors: number
+  /** Yarn color per slot (hex), kept by the app so a pattern read back shows its yarns. */
+  threads?: string[]
+  /** Stitch height / width. */
+  aspect?: number
 }
 
 export type StatusLevel = 'debug' | 'info' | 'warn' | 'error'

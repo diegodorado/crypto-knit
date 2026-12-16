@@ -1,8 +1,9 @@
 import { BROTHER_SERIAL, WebSerialLink } from '../serial.ts'
 import { FloppyEmulator } from './brother/fdd.ts'
 import { GUIDES, type ModelGuide } from './brother/guide.ts'
+import { MachineLibrary, type KeyValue, type SavedMemory } from './brother/library.ts'
 import { buildTracks, fromSlots, verifyTracks } from './brother/pattern.ts'
-import { MODELS, type Model } from './brother/track.ts'
+import { MODELS, isPageModel, type Model, type Track } from './brother/track.ts'
 import type { KnitPattern, Machine, StatusFn } from './types.ts'
 
 export { MODELS as BROTHER_MODELS }
@@ -19,6 +20,13 @@ export type BrotherEvent =
   | { type: 'loaded'; track: number; tracks: number }
   | { type: 'wrongModel' }
   | { type: 'error'; message: string }
+  /** Waiting for the machine to save its memory (552). */
+  | { type: 'pulling' }
+  /** The machine is saving: sectors received so far. */
+  | { type: 'receiving'; sent: number; total: number }
+  /** The machine's memory arrived (and is kept, see MachineLibrary). */
+  | { type: 'pulled'; memory: SavedMemory }
+  | { type: 'pullCancelled' }
 
 /**
  * Brother KH-9xx: we emulate the FB-100 floppy drive at 9600 baud; the knitting machine
@@ -33,15 +41,25 @@ export class Brother implements Machine {
   private link: WebSerialLink | null = null
   private fdd: FloppyEmulator | null = null
   private listeners = new Set<(e: BrotherEvent) => void>()
+  readonly library: MachineLibrary
+  /** Tracks served since the last send. */
+  private tracks: Track[] = []
+  private pulling = false
 
   constructor(
     private status: StatusFn,
     readonly model: Model,
+    storage?: KeyValue,
   ) {
     this.id = `brother-${model.toLowerCase()}`
     this.name = `Brother ${model}`
     this.shortName = model.replace('KH-', '')
     this.guide = GUIDES[model]
+    this.library = new MachineLibrary(model, storage)
+  }
+
+  get isPulling() {
+    return this.pulling
   }
 
   get connected() {
@@ -72,8 +90,21 @@ export class Brother implements Machine {
       },
       trackLoaded: (track) => {
         const n = this.fdd?.tracks.length ?? 0
+        // the whole memory came from us (page models only add a pattern to theirs)
+        if (!isPageModel(this.model) && this.tracks[track - 1]) {
+          this.library.saveMemory(this.tracks[track - 1].data, 'loaded')
+        }
         this.status(track < n ? `Track ${track} loaded, load track ${track + 1} next` : `Track ${track} loaded`)
         this.emit({ type: 'loaded', track, tracks: n })
+      },
+      receiving: (_track, sent, total) => {
+        if (this.pulling) this.emit({ type: 'receiving', sent, total })
+      },
+      trackReceived: (data) => {
+        const memory = this.library.saveMemory(data, 'pulled')
+        this.endPull()
+        this.status(`Memory received from the ${this.model} (${data.length} bytes)`)
+        this.emit({ type: 'pulled', memory })
       },
       wrongModel: () => {
         this.status('Wrong model selected: pick the right machine and send again', 'error')
@@ -90,7 +121,37 @@ export class Brother implements Machine {
     this.emit({ type: 'connected' })
   }
 
+  /**
+   * Get ready for the machine to save its memory to us (it runs 552 on its keypad). The tracks
+   * sent before are dropped: the "disc" looks blank, and nothing the machine asks is refused.
+   */
+  pull() {
+    if (!this.fdd) throw new Error('Not connected')
+    this.fdd.load([])
+    this.tracks = []
+    this.fdd.blankDisk = true
+    this.fdd.detectWrongModel = false
+    this.pulling = true
+    this.status(`Waiting for the ${this.model} to save its memory`)
+    this.emit({ type: 'pulling' })
+  }
+
+  cancelPull() {
+    if (!this.pulling) return
+    this.endPull()
+    this.emit({ type: 'pullCancelled' })
+  }
+
+  private endPull() {
+    this.pulling = false
+    if (this.fdd) {
+      this.fdd.blankDisk = false
+      this.fdd.detectWrongModel = true
+    }
+  }
+
   async disconnect() {
+    this.pulling = false
     this.fdd?.stop()
     await this.link?.disconnect()
     this.fdd = null
@@ -104,7 +165,18 @@ export class Brother implements Machine {
     const tracks = buildTracks(this.model, pattern)
     // read every track back before the machine can ask for it
     verifyTracks(tracks, pattern)
+    this.endPull()
     this.fdd.load(tracks)
+    this.tracks = tracks
+    if (p.threads) {
+      this.library.rememberSent(tracks, {
+        threads: p.threads,
+        colors: p.colors,
+        aspect: p.aspect ?? 1.5,
+        width: p.width,
+        height: p.height,
+      })
+    }
     const n = tracks.length
     const how = p.colors === 2 ? '2 colors, single bed' : `${p.colors} colors, double bed, ${p.colors} passes per row`
     this.status(`Ready (${how}): ${n} track${n > 1 ? 's' : ''}, checked. Now load track 1 on the machine`)
