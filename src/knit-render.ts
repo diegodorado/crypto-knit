@@ -57,15 +57,11 @@ export class KnitRenderer {
 
   /**
    * Draw `pattern` (one pixel per stitch) knitted, filling the canvas at its shown size (or
-   * `cssW` x `cssH`), at the screen's pixel density (or `dpr` pixels per unit).
+   * `cssW` x `cssH`), at the screen's pixel density.
    */
-  draw(
-    pattern: HTMLCanvasElement | ImageData,
-    cssW = this.canvas.clientWidth,
-    cssH = this.canvas.clientHeight,
-    dpr = window.devicePixelRatio || 1,
-  ) {
+  draw(pattern: HTMLCanvasElement | ImageData, cssW = this.canvas.clientWidth, cssH = this.canvas.clientHeight) {
     const { gl, canvas } = this
+    const dpr = window.devicePixelRatio || 1
     const w = Math.max(1, Math.round(cssW * dpr))
     const h = Math.max(1, Math.round(cssH * dpr))
     if (canvas.width !== w || canvas.height !== h) {
@@ -79,10 +75,5 @@ export class KnitRenderer {
     gl.uniform2f(this.uniforms.texResolution, pattern.width, pattern.height)
     gl.uniform1i(this.uniforms.tex, 0)
     gl.drawArrays(gl.TRIANGLES, 0, 6)
-  }
-
-  /** Give the GPU context back now (browsers allow only a few at once), for a renderer used once. */
-  dispose() {
-    this.gl.getExtension('WEBGL_lose_context')?.loseContext()
   }
 }

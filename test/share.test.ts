@@ -3,19 +3,7 @@ import assert from 'node:assert/strict'
 import UPNGModule from '@pdf-lib/upng'
 import { hexToRgb } from '../src/color.ts'
 import { decodeState, encodeState, type PatternState } from '../src/pattern.ts'
-import { previewLayout } from '../src/share-preview.ts'
-import {
-  describe,
-  ID_PATTERN,
-  jpegSize,
-  MAX_PREVIEW_BYTES,
-  metaTags,
-  PREVIEW_H,
-  PREVIEW_W,
-  previewPng,
-  previewProblem,
-  shareId,
-} from '../worker/share.ts'
+import { describe, ID_PATTERN, metaTags, PREVIEW_H, PREVIEW_W, previewPng, shareId } from '../worker/share.ts'
 
 const UPNG: typeof UPNGModule = (UPNGModule as unknown as { default?: typeof UPNGModule }).default ?? UPNGModule
 
@@ -88,68 +76,7 @@ function testMetaTags() {
   assert.ok(!metaTags(s, 'https://x.dev/p/"><script>', 'x').includes('"><script>'))
 }
 
-/** A minimal JPEG header: SOI, an APP0 segment, then a baseline (or progressive) frame header. */
-const jpeg = (width: number, height: number, frame = 0xc0, extra = 0) => {
-  const app0 = [0xff, 0xe0, 0x00, 0x10, ...'JFIF'.split('').map((c) => c.charCodeAt(0)), 0, 1, 1, 0, 0, 1, 0, 1, 0, 0]
-  const sof = [
-    0xff,
-    frame,
-    0x00,
-    0x11,
-    8,
-    height >> 8,
-    height & 255,
-    width >> 8,
-    width & 255,
-    3,
-    1,
-    0x22,
-    0,
-    2,
-    0x11,
-    1,
-    3,
-    0x11,
-    1,
-  ]
-  return Uint8Array.from([0xff, 0xd8, ...app0, ...sof, ...new Array(extra).fill(0)])
-}
-
-function testPreviewUploads() {
-  assert.deepEqual(jpegSize(jpeg(1200, 630)), { width: 1200, height: 630 })
-  assert.deepEqual(jpegSize(jpeg(300, 5000, 0xc2)), { width: 300, height: 5000 }, 'progressive')
-  // a Huffman table segment (0xc4) sits in the frame markers' range but is not one
-  const withTable = jpeg(1200, 630)
-  const dht = [0xff, 0xc4, 0x00, 0x04, 0, 0]
-  const withDht = Uint8Array.from([...withTable.subarray(0, 20), ...dht, ...withTable.subarray(20)])
-  assert.deepEqual(jpegSize(withDht), { width: 1200, height: 630 })
-  assert.equal(jpegSize(new TextEncoder().encode('<svg></svg>')), null)
-  assert.equal(jpegSize(Uint8Array.from([0xff, 0xd8])), null, 'cut short')
-  assert.equal(previewProblem(jpeg(PREVIEW_W, PREVIEW_H)), null)
-  assert.equal(previewProblem(jpeg(PREVIEW_W, PREVIEW_H + 1)), `not ${PREVIEW_W} x ${PREVIEW_H}`)
-  assert.equal(previewProblem(Uint8Array.from([0x89, 0x50, 0x4e, 0x47])), 'not a JPEG')
-  assert.equal(previewProblem(jpeg(PREVIEW_W, PREVIEW_H, 0xc0, MAX_PREVIEW_BYTES)), 'too big')
-}
-
-function testLayout() {
-  // inside the image with its margin, centered, stitches whole pixels wide and as tall as the ratio
-  for (const [w, h, aspect] of [
-    [64, 64, 1.5],
-    [200, 400, 1],
-    [8, 8, 3],
-    [200, 8, 0.5],
-  ]) {
-    const l = previewLayout(w, h, aspect)
-    assert.ok(l.x0 >= 0 && l.y0 >= 0 && l.x0 + l.pw <= PREVIEW_W && l.y0 + l.ph <= PREVIEW_H, `${w}x${h} fits`)
-    assert.ok(Math.abs(PREVIEW_W - l.pw - 2 * l.x0) <= 1 && Math.abs(PREVIEW_H - l.ph - 2 * l.y0) <= 1, 'centered')
-    assert.ok(Math.abs(l.sy / l.sx - aspect) < 1e-9)
-    if (l.sx >= 2) assert.equal(l.sx, Math.floor(l.sx))
-  }
-}
-
 await testShareId()
 await testPreview()
 testMetaTags()
-testPreviewUploads()
-testLayout()
 console.log('ok share')
