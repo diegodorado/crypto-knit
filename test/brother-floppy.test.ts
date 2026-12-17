@@ -25,7 +25,7 @@ import type { KnitPattern } from '../src/machines/types.ts'
 import { KnittingMachineSim, wire } from './km-sim.ts'
 import { inspectMemory } from '../src/machines/brother/inspect.ts'
 import { MachineLibrary, memoryStorage, patternKey } from '../src/machines/brother/library.ts'
-import { findInMemory, hasUnloadedChanges, memoryToSend, syncToDraft, working } from '../src/brother-draft.ts'
+import { findInMemory, hasUnloadedChanges, memoryToSend, syncToDraft, working } from '../src/machines/brother/draft.ts'
 import { readYarns, reservedBytes, YARNS_AT } from '../src/machines/brother/yarns.ts'
 import {
   addPattern,

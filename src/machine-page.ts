@@ -6,7 +6,7 @@
 // A machine without a memory to pull (Passap) has Connection and a plain Send.
 import { Brother, type BrotherEvent } from './machines/brother.ts'
 import { bytesNeeded, deletePattern, emptyMemory, freeBytes, numberAfterDelete } from './machines/brother/compose.ts'
-import { hasUnloadedChanges, saveDraft, syncToDraft, working } from './brother-draft.ts'
+import { hasUnloadedChanges, saveDraft, syncToDraft, working } from './machines/brother/draft.ts'
 import { patternKey } from './machines/brother/library.ts'
 import { ask } from './ask.ts'
 import { escapeHtml as esc, fileStamp } from './util.ts'

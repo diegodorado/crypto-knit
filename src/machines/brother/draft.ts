@@ -1,14 +1,14 @@
 // For a Brother, the canvas is always one numbered pattern (901, 902, …) of the machine's memory
 // as edited here (the draft): drawing changes that pattern in the draft, a new picture becomes a
 // new number, and the machine gets it all on the next load.
-import type { Brother } from './machines/brother.ts'
-import { addPattern, emptyMemory, patternsIn, replacePattern, select } from './machines/brother/compose.ts'
-import { patternKey } from './machines/brother/library.ts'
-import { fromSlots } from './machines/brother/pattern.ts'
-import { Track } from './machines/brother/track.ts'
-import { writeYarns } from './machines/brother/yarns.ts'
-import type { KnitPattern } from './machines/types.ts'
-import { DEFAULT_ASPECT, DEFAULT_THREADS } from './pattern.ts'
+import type { Brother } from '../brother.ts'
+import { addPattern, emptyMemory, patternsIn, replacePattern, select } from './compose.ts'
+import { patternKey } from './library.ts'
+import { fromSlots } from './pattern.ts'
+import { Track } from './track.ts'
+import { writeYarns } from './yarns.ts'
+import type { KnitPattern } from '../types.ts'
+import { DEFAULT_ASPECT, DEFAULT_THREADS } from '../../pattern.ts'
 
 /** The memory shown and edited here: the draft if any, else the last known memory. */
 export interface Working {
@@ -126,4 +126,31 @@ export function memoryToSend(
   if (r.error || r.number === null) return { error: r.error ?? 'Not in memory' }
   const data = saveDraft(m, working(m)!.data)
   return { data, number: r.number }
+}
+
+/**
+ * Which pattern of the memory draft the canvas is (null: none yet, it's added on the next change),
+ * and why its last change couldn't go in, if it couldn't.
+ */
+export class CanvasLink {
+  number: number | null = null
+  error: string | null = null
+
+  /** A change to the canvas: into the draft, as its number (or a new one). */
+  sync(m: Brother, kp: KnitPattern): void {
+    const r = syncToDraft(m, kp, this.number)
+    this.number = r.number
+    this.error = r.error ?? null
+  }
+
+  /** Find the canvas in the memory by its stitches (on load, a machine change, a pull); none without a Brother. */
+  bind(m: Brother | null, kp: KnitPattern): void {
+    this.set(m ? findInMemory(m, kp) : null)
+  }
+
+  /** The canvas is pattern `n` now (or none). */
+  set(n: number | null): void {
+    this.number = n
+    this.error = null
+  }
 }

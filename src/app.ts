@@ -12,7 +12,7 @@ import { $, clamp, getContext } from './util.ts'
 import { createImportDialog } from './import-dialog.ts'
 import { type Held, loadSettings, pipelineCells } from './import-image.ts'
 import { createMachinePage } from './machine-page.ts'
-import { findInMemory, syncToDraft } from './brother-draft.ts'
+import { CanvasLink } from './machines/brother/draft.ts'
 import {
   DEFAULT_THREADS,
   DEFAULT_CATALOG,
@@ -448,7 +448,7 @@ const snapshot = (): Snapshot => ({
   threads: [...threads],
   colors,
   held: copyHeld(importedImage),
-  editing,
+  editing: link.number,
 })
 
 /** Remember the current state as an undo step, before a change. */
@@ -462,7 +462,7 @@ const restore = (s: Snapshot) => {
   cells = s.cells.slice()
   threads = [...s.threads]
   importedImage = copyHeld(s.held)
-  editing = s.editing
+  link.set(s.editing)
   paletteIndex = Math.min(paletteIndex, colors - 1)
   if (previewThreads) previewThreads = null
   showSize()
@@ -524,27 +524,22 @@ const saveState = () => {
   }, 500)
 }
 
-// ---- Brother: the canvas is one numbered pattern of the memory draft (see brother-draft.ts) ----
+// ---- Brother: the canvas is one numbered pattern of the memory draft (see machines/brother/draft.ts) ----
 
-/** The number the canvas is in the memory draft; null if it isn't in it (added on the next change). */
-let editing: number | null = null
-/** Why the canvas's last change couldn't go into the draft, if it couldn't. */
-let syncError: string | null = null
+/** Which pattern of the memory draft the canvas is. */
+const link = new CanvasLink()
 
-/** A change to the canvas: into the draft, as its number (or a new one). */
+/** A change to the canvas: into the draft (not while importing: Done decides). */
 const syncDraft = () => {
   if (!(machine instanceof Brother) || importDialog.isOpen) return
-  const r = syncToDraft(machine, getPattern(), editing)
-  editing = r.number
-  syncError = r.error ?? null
-  machinePage.synced(machine, syncError)
+  link.sync(machine, getPattern())
+  machinePage.synced(machine, link.error)
   updateMachineInfo()
 }
 
 /** Which memory pattern the canvas is, by its stitches (on load, a machine change, a pull). */
 const bindCanvas = () => {
-  editing = machine instanceof Brother ? findInMemory(machine, getPattern()) : null
-  syncError = null
+  link.bind(machine instanceof Brother ? machine : null, getPattern())
   updateMachineInfo()
   machinePage.refresh()
 }
@@ -633,10 +628,10 @@ const updateSerialBtn = () => {
 const updateMachineInfo = () => {
   const number =
     machine instanceof Brother
-      ? syncError
-        ? `<span class="warn" title="${syncError.replace(/"/g, '&quot;')}">${editing ?? 'new'}: doesn't fit</span> · `
-        : editing !== null
-          ? `<span title="The canvas is this pattern of the memory">${editing}</span> · `
+      ? link.error
+        ? `<span class="warn" title="${link.error.replace(/"/g, '&quot;')}">${link.number ?? 'new'}: doesn't fit</span> · `
+        : link.number !== null
+          ? `<span title="The canvas is this pattern of the memory">${link.number}</span> · `
           : `<span title="Added to the memory on the next change">not in memory</span> · `
       : ''
   machineInfo.innerHTML = `${number}${machine.name} · ${
@@ -675,10 +670,9 @@ const machinePage = createMachinePage({
   machines,
   getPattern,
   connect: connectMachine,
-  editing: () => editing,
+  editing: () => link.number,
   setEditing(n) {
-    editing = n
-    syncError = null
+    link.set(n)
     updateMachineInfo()
   },
   flush() {
@@ -703,7 +697,7 @@ const onSerialClick = () => setView('machine')
 /** A blank canvas, the same size and colors, as the memory's next number on its first stroke. */
 const newPattern = () => {
   checkpoint()
-  editing = null
+  link.set(null)
   importedImage = null
   cells = new Uint8Array(width * height)
   showPattern()
@@ -980,7 +974,7 @@ const importDialog = createImportDialog({
   get held() {
     return importedImage
   },
-  replacing: () => (machine instanceof Brother ? editing : null),
+  replacing: () => (machine instanceof Brother ? link.number : null),
   opened: () => {
     if (view !== 'import') setView('import')
   },
@@ -1060,7 +1054,7 @@ const viewClosed = (id: ViewId) => {
  * (kept as it was) and becomes the next number.
  */
 const finishImport = (asNew = false) => {
-  if (asNew) editing = null
+  if (asNew) link.set(null)
   if (importedImage?.settings.yarns === 'picture') threads.slice(0, colors).forEach(addYarn)
   importDialog.close()
   showSize()
@@ -1595,7 +1589,7 @@ const init = () => {
     b.listen((e) => {
       if (e.type !== 'pulled' || b !== machine) return
       bindCanvas()
-      if (editing === null) machinePage.showFirst(b)
+      if (link.number === null) machinePage.showFirst(b)
     })
   }
   // a reload keeps the view (not the import: its picture isn't kept)
