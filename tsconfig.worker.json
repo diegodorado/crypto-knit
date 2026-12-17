@@ -1,0 +1,5 @@
+{
+  // the Worker (worker/): bundled by Wrangler; shares the pattern code with the app
+  "extends": "./tsconfig.json",
+  "include": ["worker"]
+}

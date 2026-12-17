@@ -9,3 +9,7 @@ data/
 
 # machine memories pulled by yarn brother:pull
 pulls/
+
+# the Cloudflare build (yarn build:cf) and Wrangler's local state
+dist-cf
+.wrangler

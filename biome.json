@@ -1,7 +1,7 @@
 {
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
   "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
-  "files": { "includes": ["src/**", "test/**", "scripts/**", "*.json", "!src/gallery.json"] },
+  "files": { "includes": ["src/**", "worker/**", "test/**", "scripts/**", "*.json", "!src/gallery.json"] },
   "formatter": { "indentStyle": "space", "lineWidth": 120 },
   "javascript": {
     "formatter": { "semicolons": "asNeeded", "quoteStyle": "single", "trailingCommas": "all" }

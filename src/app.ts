@@ -505,10 +505,24 @@ const saveStateNow = async () => {
   window.history.replaceState(null, '', `#${hash}`)
 }
 
+/** Built for Cloudflare: Share makes a short link (worker/index.ts); elsewhere the link is the pattern. */
+const SHORT_LINKS = import.meta.env.VITE_SHORT_LINKS === '1'
+
+/**
+ * The pattern to open: the link's own (after the #, edits since included), or a short link's,
+ * which the Worker puts in the page.
+ */
+const linkedPattern = () =>
+  location.hash.length > 1 ? location.hash : document.getElementById('sharedPattern')?.textContent?.trim()
+
 const tryLoadState = async () => {
-  if (location.hash.length < 2) return
+  const linked = linkedPattern()
+  if (!linked) {
+    if (SHORT_LINKS && /^\/p\/[^/]+$/.test(location.pathname)) setStatus('This shared link was not found', 'warn')
+    return
+  }
   try {
-    const state = await decodeState(location.hash)
+    const state = await decodeState(linked)
     undoHistory.clear()
     updateHistoryUI()
     threads = state.threads
@@ -540,11 +554,38 @@ const onDownloadClick = () => {
 
 const onExportClick = () => downloadDataUrl('knit.jpg', knitCanvas.toDataURL('image/jpeg', 1.0))
 
+/** A short link for the pattern in the address bar (`#…`), or null if it can't be made. */
+const shortLink = async (): Promise<string | null> => {
+  try {
+    const res = await fetch(`${import.meta.env.BASE_URL}api/share`, { method: 'POST', body: location.hash.slice(1) })
+    return res.ok ? ((await res.json()) as { url: string }).url : null
+  } catch {
+    return null
+  }
+}
+
 const onShareClick = async () => {
   await saveStateNow()
+  if (!SHORT_LINKS) {
+    try {
+      await navigator.clipboard.writeText(location.href)
+      setStatus('Share link copied')
+    } catch {
+      setStatus('Could not copy the share link', 'error')
+    }
+    return
+  }
+  // the link is ready only after a request; Safari copies only within the click, which a
+  // ClipboardItem given the promise keeps. Without a short link: the long one.
+  setStatus('Making a short link…')
+  const link = shortLink().then((url) => ({ url: url ?? location.href, short: !!url }))
   try {
-    await navigator.clipboard.writeText(location.href)
-    setStatus('Share link copied')
+    if (typeof ClipboardItem !== 'undefined' && navigator.clipboard.write)
+      await navigator.clipboard.write([
+        new ClipboardItem({ 'text/plain': link.then(({ url }) => new Blob([url], { type: 'text/plain' })) }),
+      ])
+    else await navigator.clipboard.writeText((await link).url)
+    setStatus((await link).short ? 'Short link copied' : 'Share link copied (the short link could not be made)')
   } catch {
     setStatus('Could not copy the share link', 'error')
   }

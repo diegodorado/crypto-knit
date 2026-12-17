@@ -1,0 +1,16 @@
+{
+  // pixinit on Cloudflare: the app built for the root (yarn build:cf → dist-cf) and short links
+  // (worker/index.ts). The FTP deploy to ceiborg.com is separate and unchanged.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "pixinit",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist-cf",
+    "binding": "ASSETS",
+    // short links go to the Worker; everything else is a static file
+    "run_worker_first": ["/p/*", "/api/*"]
+  },
+  "kv_namespaces": [{ "binding": "SHARES", "id": "25dd74935435469b82696ad8b922a9cd" }],
+  "observability": { "enabled": true }
+}
