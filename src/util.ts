@@ -27,3 +27,10 @@ export const toBase64Url = (bytes: Uint8Array) =>
 
 /** A date for a file name: 2026-12-16T21-10-06. */
 export const fileStamp = (iso = new Date().toISOString()) => iso.replace(/[:.]/g, '-').slice(0, 19)
+
+/** A canvas's 2D context, read back often (getImageData). */
+export function getContext(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
+  const context = canvas.getContext('2d', { willReadFrequently: true })
+  if (!context) throw new Error("Couldn't get canvas context")
+  return context
+}
