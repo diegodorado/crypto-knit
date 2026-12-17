@@ -425,7 +425,7 @@ export function createMachinePage(o: MachinePageOptions) {
         <div class="do">
           <button data-act="open" data-pattern="${i}" ${canOpen ? '' : `disabled title="The editor takes 8 to 200 stitches by 8 to 400 rows"`}>Edit</button>
           <button data-act="delete" data-number="${p.number}">Delete</button>
-          ${state === 'changed' ? `<button data-act="restore" data-number="${p.number}" class="quiet" title="Back to what the machine has">Restore</button>` : ''}
+          ${state === 'changed' ? `<button data-act="restore" data-number="${p.number}" title="Back to what the machine has">Restore</button>` : ''}
         </div>
       </div></li>`
   }
