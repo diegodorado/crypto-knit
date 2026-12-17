@@ -56,8 +56,11 @@ export interface ImportHost {
   readonly catalog: string[]
   /** The picture being imported. */
   readonly held: Held | null
-  /** The pattern number Done replaces (a Brother pattern on the canvas), or null. */
-  replacing(): number | null
+  /**
+   * Where the picture goes: a machine memory (its model, the number a new pattern gets, and the
+   * pattern on the canvas it can replace instead), or null for a machine without one.
+   */
+  memory(): { model: string; next: number | null; replacing: number | null } | null
   /** The dialog opened (the app shows its view) or closed by itself (back to drawing). */
   opened(): void
   closed(): void
@@ -528,10 +531,22 @@ export function createImportDialog(app: ImportHost) {
   }
 
   /** For a Brother pattern on the canvas, Done replaces it, or the picture is added as a new one. */
+  /** The action row: what Done does (a new pattern in the memory, by default), and Replace when it can. */
   const updateImportDone = () => {
-    const n = app.replacing()
-    $('importDoneBtn').textContent = n === null ? (indexed ? 'Use as is' : 'Done') : `Replace ${n}`
-    $('importNewBtn').hidden = n === null
+    const mem = app.memory()
+    const n = mem?.replacing ?? null
+    $('importInto').textContent = mem
+      ? `Adds a new pattern to the ${mem.model} memory${n === null ? '' : `, or replaces ${n}, the one on the canvas`}.`
+      : ''
+    $('importDoneBtn').textContent = mem
+      ? mem.next === null
+        ? 'Add as new pattern'
+        : `Add as ${mem.next}`
+      : indexed
+        ? 'Use as is'
+        : 'Done'
+    $('importReplaceBtn').textContent = `Replace ${n}`
+    $('importReplaceBtn').hidden = n === null
   }
 
   let rerunFrame = 0

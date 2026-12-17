@@ -13,7 +13,8 @@ import { createSizePane, type Sized } from './size-pane.ts'
 import { createThreadPicker } from './thread-picker.ts'
 import { type Held, loadSettings, pipelineCells, readIndexed } from './import-image.ts'
 import { createMachinePage } from './machine-page.ts'
-import { CanvasLink } from './machines/brother/draft.ts'
+import { FIRST_NUMBER, patternsIn } from './machines/brother/compose.ts'
+import { CanvasLink, working } from './machines/brother/draft.ts'
 import {
   DEFAULT_THREADS,
   DEFAULT_CATALOG,
@@ -872,7 +873,18 @@ const importDialog = createImportDialog({
   get held() {
     return importedImage
   },
-  replacing: () => (machine instanceof Brother ? link.number : null),
+  memory: () => {
+    if (!(machine instanceof Brother)) return null
+    // numbers run 901, 902, … with no gaps: a new one is the next after them
+    let next: number | null = null
+    try {
+      const w = working(machine)
+      next = FIRST_NUMBER + (w ? patternsIn(machine.model, w.data).length : 0)
+    } catch {
+      // a memory with problems: no number to promise
+    }
+    return { model: machine.model, next, replacing: link.number }
+  },
   opened: () => {
     if (view !== 'import') setView('import')
   },
@@ -1154,8 +1166,9 @@ const init = () => {
     toggleColorsMenu(false)
   })
   updateColorsUI()
-  $('importDoneBtn').addEventListener('click', () => finishImport())
-  $('importNewBtn').addEventListener('click', () => finishImport(true))
+  // the default: a new pattern (nothing is replaced unasked)
+  $('importDoneBtn').addEventListener('click', () => finishImport(true))
+  $('importReplaceBtn').addEventListener('click', () => finishImport())
   $('newBtn').addEventListener('click', (e) => {
     e.stopPropagation()
     if (!sizePane.isOpen) newPattern()
