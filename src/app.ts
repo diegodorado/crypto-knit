@@ -1,5 +1,4 @@
 import { KnitRenderer } from './knit-render.ts'
-import { type Hsv, hexToHsv, hsvToHex } from './color.ts'
 import { type GalleryImage, loadGallery } from './gallery.ts'
 import { NO_VIEW } from './pipeline.ts'
 import { History } from './history.ts'
@@ -11,6 +10,7 @@ import { ask, asking } from './ask.ts'
 import { $, clamp, getContext } from './util.ts'
 import { createImportDialog } from './import-dialog.ts'
 import { createSizePane, type Sized } from './size-pane.ts'
+import { createThreadPicker } from './thread-picker.ts'
 import { type Held, loadSettings, pipelineCells } from './import-image.ts'
 import { createMachinePage } from './machine-page.ts'
 import { CanvasLink } from './machines/brother/draft.ts'
@@ -18,8 +18,6 @@ import {
   DEFAULT_THREADS,
   DEFAULT_CATALOG,
   normalizeColor,
-  sortByHue,
-  pickThread,
   DEFAULT_ASPECT,
   MIN_COLORS,
   NO_CROP,
@@ -51,16 +49,6 @@ const importViewBtn = $('importViewBtn')
 const exportBtn = $('exportBtn')
 const exportMenu = $<HTMLUListElement>('exportMenu')
 const paletteBtns = [$('paletteBtn0'), $('paletteBtn1'), $('paletteBtn2'), $('paletteBtn3')]
-const threadPicker = $('threadPicker')
-const threadSwatches = $('threadSwatches')
-const yarnEditor = $('yarnEditor')
-const svArea = $('svArea')
-const svMarker = $('svMarker')
-const hueBar = $('hueBar')
-const hueMarker = $('hueMarker')
-const hexInput = $<HTMLInputElement>('hexInput')
-const yarnOkBtn = $('yarnOkBtn')
-const yarnCancelBtn = $('yarnCancelBtn')
 const canvasWrapper = $('canvasWrapper')
 const sizeBtn = $('sizeBtn')
 const statusEl = $('status')
@@ -722,27 +710,10 @@ const updateSelectedColor = () => {
     btn.style.backgroundColor = shown[i]
   })
   cursor.style.background = shown[paletteIndex]
-  updateThreadPicker()
+  picker.update()
 }
 
-// --- thread picker: a grid of every yarn, floating left of the color toolbar, at its top.
-// Hovering a color previews it (swapping with the slot that uses it, if any), clicking keeps it.
-
-/** Catalog swatches as a color chart (grays, then by hue), then the add button. */
-const renderSwatches = () => {
-  const swatches = sortByHue(catalog)
-    .map((c) => `<button class="swatch" data-thread="${c}" style="background-color:${c}"></button>`)
-    .join('')
-  threadSwatches.innerHTML = `${swatches}<button class="swatch add" data-tooltip="Add a yarn"><i class="las la-plus"></i></button>`
-}
-
-const updateThreadPicker = () => {
-  if (threadPicker.hidden) return
-  const current = shownThreads()[paletteIndex]
-  for (const swatch of threadSwatches.children as HTMLCollectionOf<HTMLElement>) {
-    swatch.classList.toggle('selected', swatch.dataset.thread === current)
-  }
-}
+// --- thread picker and yarn editor (thread-picker.ts)
 
 const setPreview = (next: string[] | null) => {
   previewThreads = next?.some((t, i) => t !== threads[i]) ? next : null
@@ -750,92 +721,35 @@ const setPreview = (next: string[] | null) => {
   render()
 }
 
-const openThreadPicker = (slot: number) => {
-  changePaletteIndex(slot)
-  threadPicker.hidden = false
-  paletteBtns.forEach((btn, i) => btn.classList.toggle('open', i === slot))
-  renderSwatches()
-  updateThreadPicker()
-}
-
-const closeThreadPicker = () => {
-  if (threadPicker.hidden) return
-  closeYarnEditor()
-  threadPicker.hidden = true
-  paletteBtns.forEach((btn) => btn.classList.remove('open'))
-  if (previewThreads) setPreview(null)
-}
-
-const pickThreadColor = (thread: string) => {
-  const next = pickThread(threads, paletteIndex, thread)
-  previewThreads = null
-  if (next.some((t, i) => t !== threads[i])) {
-    checkpoint()
-    threads = next
-    saveState()
-  }
-  closeThreadPicker()
-  updateSelectedColor()
-  render()
-}
-
-// --- yarn editor: opened by [+], previews the color on the canvas while it is chosen
-
-let editingYarn = false
-/** A press that started in the picker; its click must not close the picker, wherever it ends. */
-let pointerFromPicker = false
-let editorHsv: Hsv = { h: 0, s: 0, v: 0 }
-
-const editorColor = () => hsvToHex(editorHsv)
-
-const updateYarnEditor = (fromHexInput = false) => {
-  const { h, s, v } = editorHsv
-  svArea.style.background = `linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, transparent), hsl(${h}, 100%, 50%)`
-  svMarker.style.left = `${s * 100}%`
-  svMarker.style.top = `${(1 - v) * 100}%`
-  hueMarker.style.left = `${(h / 360) * 100}%`
-  const color = editorColor()
-  if (!fromHexInput) hexInput.value = color
-  setPreview(pickThread(threads, paletteIndex, color))
-}
-
-const openYarnEditor = () => {
-  editingYarn = true
-  editorHsv = hexToHsv(threads[paletteIndex])
-  yarnEditor.hidden = false
-  updateYarnEditor()
-}
-
-const closeYarnEditor = () => {
-  if (!editingYarn) return
-  editingYarn = false
-  yarnEditor.hidden = true
-  setPreview(null)
-}
-
-/** Add the color to the catalog and give it to the slot. */
-const confirmYarn = () => {
-  const color = editorColor()
-  addYarn(color)
-  editingYarn = false
-  yarnEditor.hidden = true
-  pickThreadColor(color)
-}
-
-/** Track a pointer dragged over `el`, reporting its position as fractions of the element. */
-const dragArea = (el: HTMLElement, onMove: (x: number, y: number) => void) => {
-  const report = (e: PointerEvent) => {
-    const r = el.getBoundingClientRect()
-    onMove(clamp((e.clientX - r.left) / r.width, 0, 1), clamp((e.clientY - r.top) / r.height, 0, 1))
-  }
-  el.addEventListener('pointerdown', (e) => {
-    e.preventDefault()
-    el.setPointerCapture(e.pointerId)
-    report(e)
-    el.addEventListener('pointermove', report)
-    el.addEventListener('pointerup', () => el.removeEventListener('pointermove', report), { once: true })
-  })
-}
+const picker = createThreadPicker({
+  get threads() {
+    return threads
+  },
+  get catalog() {
+    return catalog
+  },
+  get paletteIndex() {
+    return paletteIndex
+  },
+  get previewing() {
+    return previewThreads !== null
+  },
+  shownThreads: () => shownThreads(),
+  setPreview: (next) => setPreview(next),
+  selectSlot: (slot) => changePaletteIndex(slot),
+  keepThreads: (next) => {
+    previewThreads = null
+    if (next.some((t, i) => t !== threads[i])) {
+      checkpoint()
+      threads = next
+      saveState()
+    }
+    updateSelectedColor()
+    render()
+  },
+  addYarn: (c) => addYarn(c),
+})
+const closeThreadPicker = () => picker.close()
 
 const LONG_PRESS_MS = 500
 const DRAG_THRESHOLD = 8
@@ -1069,7 +983,7 @@ const setupPaletteButton = (btn: HTMLElement, slot: number) => {
   btn.addEventListener('contextmenu', (e) => {
     e.preventDefault()
     e.stopPropagation()
-    if (!drag?.active) openThreadPicker(slot)
+    if (!drag?.active) picker.open(slot)
   })
   btn.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return
@@ -1079,7 +993,7 @@ const setupPaletteButton = (btn: HTMLElement, slot: number) => {
       timer = setTimeout(() => {
         suppressClick = true
         drag = null
-        openThreadPicker(slot)
+        picker.open(slot)
       }, LONG_PRESS_MS)
   })
   btn.addEventListener('pointermove', (e) => {
@@ -1234,8 +1148,7 @@ const init = () => {
     toggleBrushMenu(false)
     toggleColorsMenu(false)
     toggleExportMenu(false)
-    if (!pointerFromPicker) closeThreadPicker()
-    pointerFromPicker = false
+    picker.clickOutside()
   })
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return
@@ -1253,8 +1166,7 @@ const init = () => {
     toggleExportMenu(false)
     // first Escape leaves the yarn editor, the next one closes the picker
     if (sizePane.isOpen) sizePane.cancel()
-    else if (editingYarn) closeYarnEditor()
-    else closeThreadPicker()
+    else picker.escape()
   })
   updateSerialBtn()
 
@@ -1297,47 +1209,6 @@ const init = () => {
     saveStateNow()
   })
   paletteBtns.forEach(setupPaletteButton)
-
-  const swatchThread = (e: Event) => (e.target as HTMLElement).closest<HTMLElement>('.swatch')?.dataset.thread ?? null
-  // clicks inside the picker (including drags that end outside it) don't close it
-  threadPicker.addEventListener('click', (e) => e.stopPropagation())
-  threadPicker.addEventListener('pointerdown', () => (pointerFromPicker = true))
-  threadSwatches.addEventListener('click', (e) => {
-    if ((e.target as HTMLElement).closest('.add')) {
-      if (editingYarn) closeYarnEditor()
-      else openYarnEditor()
-      return
-    }
-    const thread = swatchThread(e)
-    if (thread !== null) pickThreadColor(thread)
-  })
-  // while the editor is open the canvas shows its color, not the hovered swatch
-  threadSwatches.addEventListener('mouseover', (e) => {
-    const thread = swatchThread(e)
-    if (thread !== null && !editingYarn) setPreview(pickThread(threads, paletteIndex, thread))
-  })
-  threadSwatches.addEventListener('mouseleave', () => {
-    if (!editingYarn) setPreview(null)
-  })
-  dragArea(svArea, (x, y) => {
-    editorHsv = { ...editorHsv, s: x, v: 1 - y }
-    updateYarnEditor()
-  })
-  dragArea(hueBar, (x) => {
-    editorHsv = { ...editorHsv, h: Math.min(x * 360, 359.9) }
-    updateYarnEditor()
-  })
-  hexInput.addEventListener('input', () => {
-    const c = normalizeColor(hexInput.value)
-    if (!c) return
-    editorHsv = hexToHsv(c)
-    updateYarnEditor(true)
-  })
-  hexInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') confirmYarn()
-  })
-  yarnOkBtn.addEventListener('click', confirmYarn)
-  yarnCancelBtn.addEventListener('click', closeYarnEditor)
 
   window.addEventListener(
     'keydown',
