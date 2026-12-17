@@ -5,6 +5,7 @@
 // everything in it is one undo step, which Cancel (in the app) takes back.
 import {
   type Held,
+  type Indexed,
   needsDetection,
   pipelineCells,
   pipelineImage,
@@ -409,7 +410,57 @@ export function createImportDialog(app: ImportHost) {
   }
 
   /** Open the dialog; with `rerun`, run the pipeline first (a new palette) for its previews. */
+  /** A picture that already is a pattern is shown as it would be knitted, with no knobs (see openIndexed). */
+  const dialogBox = importModal.querySelector<HTMLElement>('.dialog.import')!
+  let indexed = false
+  let onProcess: (() => void) | null = null
+  const setIndexed = (on: boolean) => {
+    indexed = on
+    dialogBox.classList.toggle('indexed', on)
+    $('indexedNote').hidden = !on
+  }
+
+  /** Put a picture that already is a pattern on the canvas as it is (no view; the app shows it). */
+  const useIndexed = (ix: Indexed) => {
+    let threads = app.threads
+    ix.colors.forEach((c, slot) => (threads = pickThread(threads, slot, c)))
+    app.width = ix.width
+    app.height = ix.height
+    app.colors = ix.colors.length
+    app.cells = ix.cells
+    app.threads = threads
+  }
+
+  /**
+   * A picture that already is a pattern: it goes on the canvas as it is (its colors as yarns, the
+   * most used one the background) and the view shows it knitted. Done keeps it; `process` hands it
+   * to the importer instead.
+   */
+  const openIndexed = (ix: Indexed, process: () => void) => {
+    previewStep = null
+    app.closeThreadPicker()
+    useIndexed(ix)
+    setIndexed(true)
+    onProcess = process
+    importModal.hidden = false
+    updateImportDone()
+    app.opened()
+    $('indexedSize').textContent = `${ix.width} × ${ix.height} stitches, ${ix.colors.length} colors`
+    const swatch = (c: string) => `<span class="swatch" style="background-color:${c}"></span>`
+    $('indexedYarns').innerHTML = ix.colors
+      .map(
+        (c, slot) =>
+          `<li><span class="slot">${slot + 1}</span>${swatch(c)}<code>${c}</code><span class="note">${
+            app.catalog.includes(c) ? 'in your catalog' : 'added to your catalog on Done'
+          }</span></li>`,
+      )
+      .join('')
+    paintKnitPreview()
+    stitchLabel.textContent = `${app.width} × ${app.height} stitches, ${app.colors} colors`
+  }
+
   const openImportDialog = (rerun = false) => {
+    setIndexed(false)
     previewStep = null
     app.closeThreadPicker()
     // shown first, so switching to the view doesn't open it again
@@ -435,7 +486,7 @@ export function createImportDialog(app: ImportHost) {
   /** For a Brother pattern on the canvas, Done replaces it, or the picture is added as a new one. */
   const updateImportDone = () => {
     const n = app.replacing()
-    $('importDoneBtn').textContent = n === null ? 'Done' : `Replace ${n}`
+    $('importDoneBtn').textContent = n === null ? (indexed ? 'Use as is' : 'Done') : `Replace ${n}`
     $('importNewBtn').hidden = n === null
   }
 
@@ -513,6 +564,7 @@ export function createImportDialog(app: ImportHost) {
   // ---- listeners
 
   importModal.addEventListener('click', (e) => e.stopPropagation())
+  $('indexedProcessBtn').addEventListener('click', () => onProcess?.())
   // knobs, in both stages
   importModal.addEventListener('input', (e) => {
     const input = e.target as HTMLInputElement
@@ -578,6 +630,12 @@ export function createImportDialog(app: ImportHost) {
       return !importModal.hidden
     },
     open: openImportDialog,
+    openIndexed,
+    useIndexed,
+    /** Showing a picture that already is a pattern. */
+    get indexed() {
+      return indexed
+    },
     close: closeImportDialog,
     /** Redraw from the held picture; a new palette (and yarns) if `repalette`. */
     rerun: rerunPipeline,

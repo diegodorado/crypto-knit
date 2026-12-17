@@ -221,6 +221,15 @@ export function createSizePane<S>(app: SizeHost<S>) {
     else openSizePane()
   })
   sizePane.addEventListener('click', (e) => e.stopPropagation())
+  // a press anywhere else cancels, like Escape (caught first: some buttons keep their clicks to themselves)
+  document.addEventListener(
+    'pointerdown',
+    (e) => {
+      const target = e.target as Node
+      if (sizeStart && !sizePane.contains(target) && !sizeBtn.contains(target)) cancelSize()
+    },
+    true,
+  )
   sizePresets.innerHTML = presetButtons()
   sizePresets.addEventListener('click', (e) => {
     const n = Number((e.target as HTMLElement).closest<HTMLElement>('[data-preset]')?.dataset.preset)

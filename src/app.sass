@@ -429,6 +429,15 @@ $status-height: 28px
     box-sizing: border-box
   // title and buttons on one row, so the two stages get the height
   // the buttons stay in view at the bottom while the dialog scrolls
+  // a picture that already is a pattern: only the knitted preview, its note and yarns
+  .dialog.import.indexed
+    > .stage:first-of-type, #stitchControls, #matchAddAllBtn, #matchRows
+      display: none
+  .indexedNote
+    p
+      margin: 0 0 12px
+    .hint
+      margin: 12px 0
   .import > .actions, .dialog.memory > .actions
     position: sticky
     bottom: -20px

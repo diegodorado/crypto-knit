@@ -27,8 +27,13 @@ import {
   type Crop,
   type ImageColors,
   indexImage,
+  MAX_HEIGHT,
+  MAX_WIDTH,
+  MIN_COLORS,
+  MIN_SIZE,
   oklabToHex,
   pickThread,
+  SLOTS,
   threadsForColors,
 } from './pattern.ts'
 import { type Box, keepAround, personIsYarn, portraitPalette } from './portrait.ts'
@@ -311,3 +316,92 @@ export const saveSettings = (held: Held) =>
 
 /** Background needs the person (and the face, which weighs the palette). */
 export const needsDetection = (s: PipelineSettings) => isOn(s, 'background')
+
+/** A picture that already is a pattern: one pixel per stitch, in a few exact colors. */
+export interface Indexed {
+  width: number
+  height: number
+  /** Each pixel's slot: the most used color is slot 0 (the background), and so on. */
+  cells: Uint8Array
+  /** The colors, by slot. */
+  colors: string[]
+}
+
+/** At most this many exact colors are looked at before a picture counts as not a pattern. */
+const MAX_EXACT = 256
+/** Colors at most this far apart on every channel are one. */
+const SHADES = 4
+const near = (a: number, b: number) =>
+  Math.abs((a >> 16) - (b >> 16)) <= SHADES &&
+  Math.abs(((a >> 8) & 255) - ((b >> 8) & 255)) <= SHADES &&
+  Math.abs((a & 255) - (b & 255)) <= SHADES
+const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a)
+
+/**
+ * The picture as a pattern, if it already is one: 2 to 4 colors (a fully transparent pixel counts
+ * as white, as the importer sees it; colors a few shades apart count as one), one pixel per stitch
+ * (or, too big for that, each stitch a square block of pixels: pixel art saved scaled up), and a
+ * size the machine takes. If not, why not.
+ */
+export function readIndexed(image: HTMLImageElement | HTMLCanvasElement): Indexed | string {
+  const [w, h] = imageSize(image)
+  const c = document.createElement('canvas')
+  c.width = w
+  c.height = h
+  const ctx = getContext(c)
+  ctx.drawImage(image, 0, 0)
+  let data: Uint8ClampedArray
+  try {
+    data = ctx.getImageData(0, 0, w, h).data
+  } catch {
+    return "its pixels can't be read"
+  }
+  // exact colors first (a photo has far too many: stop early)
+  const exact = new Map<number, number>()
+  const px = new Uint32Array(w * h)
+  for (let i = 0; i < px.length; i++) {
+    const a = data[i * 4 + 3]
+    if (a !== 0 && a !== 255) return 'it has half-transparent pixels'
+    const rgb = a === 0 ? 0xffffff : (data[i * 4] << 16) | (data[i * 4 + 1] << 8) | data[i * 4 + 2]
+    px[i] = rgb
+    exact.set(rgb, (exact.get(rgb) ?? 0) + 1)
+    if (exact.size > MAX_EXACT) return `it has more than ${SLOTS} colors`
+  }
+  // colors a few shades apart are one (a saved file can be off by a shade here and there): the
+  // most used of them stands for the rest
+  const centers: number[] = []
+  const idOf = new Map<number, number>()
+  for (const [rgb] of [...exact].sort((a, b) => b[1] - a[1])) {
+    let id = centers.findIndex((c) => near(c, rgb))
+    if (id === -1) {
+      if (centers.length === SLOTS) return `it has more than ${SLOTS} colors`
+      id = centers.push(rgb) - 1
+    }
+    idOf.set(rgb, id)
+  }
+  if (centers.length < MIN_COLORS) return 'it has a single color'
+  const ids = new Map(centers.map((c, i) => [`#${c.toString(16).padStart(6, '0')}`, i]))
+  const raw = px.map((rgb) => idOf.get(rgb)!)
+  // too big for the machine: maybe pixel art saved scaled up, every color change on a grid of
+  // k x k blocks (only then: a pattern that fits is one pixel per stitch, even with even-sized shapes)
+  let k = w > MAX_WIDTH || h > MAX_HEIGHT ? gcd(w, h) : 1
+  for (let y = 0; y < h && k > 1; y++)
+    for (let x = 1; x < w; x++) if (raw[y * w + x] !== raw[y * w + x - 1]) k = gcd(k, x)
+  for (let x = 0; x < w && k > 1; x++)
+    for (let y = 1; y < h; y++) if (raw[y * w + x] !== raw[(y - 1) * w + x]) k = gcd(k, y)
+  const width = w / k
+  const height = h / k
+  if (width > MAX_WIDTH || height > MAX_HEIGHT)
+    return `it's ${width} × ${height} stitches, more than the machine takes (${MAX_WIDTH} × ${MAX_HEIGHT})`
+  if (width < MIN_SIZE || height < MIN_SIZE) return `it's ${width} × ${height}, smaller than ${MIN_SIZE} stitches`
+  const counts = new Array<number>(ids.size).fill(0)
+  const small = new Uint8Array(width * height)
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) counts[(small[y * width + x] = raw[y * k * w + x * k])]++
+  const found = [...ids.keys()]
+  // most used first: the background is slot 1
+  const order = found.map((_, i) => i).sort((a, b) => counts[b] - counts[a] || a - b)
+  const slotOf = new Uint8Array(order.length)
+  order.forEach((id, slot) => (slotOf[id] = slot))
+  return { width, height, cells: small.map((id) => slotOf[id]), colors: order.map((id) => found[id]) }
+}

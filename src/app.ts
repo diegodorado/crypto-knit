@@ -11,7 +11,7 @@ import { $, clamp, getContext } from './util.ts'
 import { createImportDialog } from './import-dialog.ts'
 import { createSizePane, type Sized } from './size-pane.ts'
 import { createThreadPicker } from './thread-picker.ts'
-import { type Held, loadSettings, pipelineCells } from './import-image.ts'
+import { type Held, loadSettings, pipelineCells, readIndexed } from './import-image.ts'
 import { createMachinePage } from './machine-page.ts'
 import { CanvasLink } from './machines/brother/draft.ts'
 import {
@@ -33,6 +33,7 @@ import {
   reduceColors,
   resample,
   toRgba,
+  patternPng,
 } from './pattern.ts'
 
 // get all required html elements
@@ -263,14 +264,17 @@ const showPattern = () => {
   saveState()
 }
 
-/** Load an image and make it the pattern through the import pipeline, then open its dialog. */
-const importImage = (src: string, name: string, done?: () => void, pixelated = false) => {
+/**
+ * Load an image and make it the pattern: a picture that already is one is shown as it is (with a
+ * way to the importer), any other goes through the importer. `direct` (the gallery): no view, the
+ * result goes straight on the canvas as a new pattern.
+ */
+const importImage = (src: string, name: string, done?: () => void, pixelated = false, direct = false) => {
   const img = new Image()
-  // gallery images come from another origin: ask for CORS so the pixels can be read
+  // an image from another origin needs CORS for its pixels to be read
   img.crossOrigin = 'anonymous'
-  img.onload = () => {
-    checkpoint()
-    // the canvas's number is kept until Done says whether the picture replaces it or is a new one
+  /** Hand the picture to the importer: held, and redrawn from it by the pipeline. */
+  const process = (pixelated: boolean) => {
     importedImage = {
       image: img,
       colors: [],
@@ -280,9 +284,25 @@ const importImage = (src: string, name: string, done?: () => void, pixelated = f
       settings: loadSettings(pixelated),
       detection: null,
     }
-    done?.()
-    importDialog.open(true)
+    if (direct) importDialog.rerun(true)
+    else importDialog.open(true)
     importDialog.detect()
+  }
+  img.onload = () => {
+    checkpoint()
+    // the canvas's number is kept until Done says whether the picture replaces it or is a new one
+    importedImage = null
+    done?.()
+    // already a pattern (pixel art in a few colors): as it is, or to the importer as pixel art
+    const ix = readIndexed(img)
+    if (direct) {
+      if (typeof ix === 'string') process(pixelated)
+      else importDialog.useIndexed(ix)
+      finishImport(true, false)
+    } else if (typeof ix === 'string') {
+      process(pixelated)
+      setStatus(`Not a ready pattern (${ix}): processed by the importer`)
+    } else importDialog.openIndexed(ix, () => process(true))
   }
   img.onerror = () => setStatus(`Could not load ${name}`, 'error')
   img.src = src
@@ -327,7 +347,7 @@ const pickGalleryImage = (g: GalleryImage) => {
   toggleGallery(false)
   setStatus(`Loading "${g.title}"…`)
   // credit stays in the status bar (CC BY / BY-SA require it)
-  importImage(g.thumbnail, g.title, () => setStatus(g.attribution), g.pixelated)
+  importImage(g.thumbnail, g.title, () => setStatus(g.attribution), g.pixelated, true)
 }
 
 /** The canvas keeps its width (CSS); its height follows the rows and the stitch ratio. */
@@ -529,12 +549,11 @@ const downloadDataUrl = (filename: string, url: string) => {
 }
 
 const onDownloadClick = () => {
-  // the saved threads, not a color preview
-  const tmp = document.createElement('canvas')
-  tmp.width = width
-  tmp.height = height
-  drawPattern(getContext(tmp), threads)
-  downloadDataUrl('pattern.png', tmp.toDataURL())
+  // the saved threads, not a color preview; an indexed PNG, exact
+  const png = patternPng(cells, threads, width, height)
+  const url = URL.createObjectURL(new Blob([png], { type: 'image/png' }))
+  downloadDataUrl('pattern.png', url)
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 const onExportClick = () => downloadDataUrl('knit.jpg', knitCanvas.toDataURL('image/jpeg', 1.0))
@@ -898,10 +917,11 @@ const writeViewUrl = (push: boolean) => {
 
 /**
  * Switch views. Leaving the import keeps it (as Done; its Cancel takes it back). The import view
- * needs a picture: without one, it's the drawing (the import button opens the file picker instead).
+ * needs a picture (held, or shown as it is): without one, it's the drawing (the import button opens
+ * the file picker instead).
  */
 const setView = (next: ViewId, push = true) => {
-  if (next === 'import' && !importedImage) next = 'draw'
+  if (next === 'import' && !importedImage && !importDialog.isOpen) next = 'draw'
   if (next === view) return
   const prev = view
   // set first: closing the old view reports back, and must not switch again
@@ -927,12 +947,15 @@ const viewClosed = (id: ViewId) => {
 }
 
 /**
- * Done: yarns taken from the picture join the catalog. As new: the canvas leaves its pattern
- * (kept as it was) and becomes the next number.
+ * Done: yarns taken from the picture join the catalog (unless not `keepYarns`: the gallery's). As
+ * new: the canvas leaves its pattern (kept as it was) and becomes the next number.
  */
-const finishImport = (asNew = false) => {
+const finishImport = (asNew = false, keepYarns = true) => {
   if (asNew) link.set(null)
-  if (importedImage?.settings.yarns === 'picture') threads.slice(0, colors).forEach(addYarn)
+  if (keepYarns && (importedImage?.settings.yarns === 'picture' || importDialog.indexed))
+    threads.slice(0, colors).forEach(addYarn)
+  paletteIndex = Math.min(paletteIndex, colors - 1)
+  updateColorsUI()
   importDialog.close()
   showSize()
   showPattern()

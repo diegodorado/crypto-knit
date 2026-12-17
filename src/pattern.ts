@@ -253,6 +253,15 @@ export function reduceColors(cells: Uint8Array, threads: string[], colors: numbe
 }
 
 /** Paint the cells into RGBA pixels with the given threads. */
+/**
+ * The pattern as a PNG, one pixel per stitch in exactly its yarn colors: lossless, and with so few
+ * colors the encoder stores it indexed (a palette), so it comes back in as the same pattern.
+ */
+export function patternPng(cells: Uint8Array, threads: string[], width: number, height: number): Uint8Array {
+  const rgba = toRgba(cells, threads)
+  return new Uint8Array(UPNG.encode([rgba.buffer as ArrayBuffer], width, height, 0))
+}
+
 export function toRgba(cells: Uint8Array, threads: string[], out = new Uint8ClampedArray(cells.length * 4)) {
   const colors = threads.map(threadRgb)
   for (let i = 0; i < cells.length; i++) {
