@@ -34,3 +34,12 @@ export function getContext(canvas: HTMLCanvasElement): CanvasRenderingContext2D 
   if (!context) throw new Error("Couldn't get canvas context")
   return context
 }
+
+/** The element with this id; a missing one is a bug in the page. */
+export function $<T extends HTMLElement = HTMLElement>(id: string): T {
+  const element = document.getElementById(id) as T | null
+  if (!element) throw new Error(`Missing element with id ${id}`)
+  return element
+}
+
+export const clamp = (val: number, min: number, max: number) => Math.max(min, Math.min(max, val))
