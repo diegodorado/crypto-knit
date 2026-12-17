@@ -436,6 +436,54 @@ $status-height: 28px
   .indexedNote
     p
       margin: 0 0 12px
+    .yarnsFrom
+      display: flex
+      align-items: center
+      gap: 12px
+      margin-top: 16px
+      .choices
+        display: flex
+        gap: 4px
+        button
+          height: 28px
+          white-space: nowrap
+    // one row per slot, in columns: slot, the picture's color, or, the nearest catalog yarn, note
+    ul.yarnTable
+      display: grid
+      grid-template-columns: auto auto auto auto 1fr
+      align-items: center
+      column-gap: 12px
+      row-gap: 4px
+      margin: 12px 0
+      font-size: 15px
+      li
+        display: contents
+      .slot, .arrow, .note
+        opacity: 0.5
+      .note
+        white-space: nowrap
+      // the chosen yarn lit, the other dimmed; no borders
+      button.yarnChoice
+        display: flex
+        align-items: center
+        gap: 8px
+        height: 30px
+        padding: 0 6px
+        border: none
+        background: none
+        opacity: 0.35
+        &.selected
+          opacity: 1
+          background: none
+          color: #fafafa
+        &:hover:not(.selected)
+          opacity: 0.7
+          background: none
+        code
+          font: inherit
+        .swatch
+          width: 20px
+          height: 20px
     .hint
       margin: 12px 0
   .import > .actions, .dialog.memory > .actions

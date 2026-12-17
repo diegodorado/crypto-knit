@@ -13,6 +13,7 @@ import {
   sourceRect,
   yarnsFor,
 } from './import-image.ts'
+import { hexToOklab } from './color.ts'
 import { KnitRenderer } from './knit-render.ts'
 import type { StatusLevel } from './machines/types.ts'
 import {
@@ -24,6 +25,7 @@ import {
   pickThread,
   SAME_COLOR,
   yarnMatches,
+  threadsForColors,
 } from './pattern.ts'
 import {
   CLEANUP_KNOB,
@@ -422,13 +424,63 @@ export function createImportDialog(app: ImportHost) {
 
   /** Put a picture that already is a pattern on the canvas as it is (no view; the app shows it). */
   const useIndexed = (ix: Indexed) => {
-    let threads = app.threads
-    ix.colors.forEach((c, slot) => (threads = pickThread(threads, slot, c)))
+    shown = ix
+    // the nearest catalog yarn for each color, all different
+    nearest = threadsForColors(ix.colors.map(hexToOklab), app.catalog).slice(0, ix.colors.length)
+    fromCatalog = ix.colors.map(() => false)
     app.width = ix.width
     app.height = ix.height
     app.colors = ix.colors.length
     app.cells = ix.cells
+    applyIndexedYarns()
+  }
+
+  /** The picture shown as a pattern, the nearest catalog yarn for each of its colors, and which slots use it. */
+  let shown: Indexed | null = null
+  let nearest: string[] = []
+  let fromCatalog: boolean[] = []
+
+  /** Each slot knitted in its picture color or its nearest catalog yarn, as chosen. */
+  const applyIndexedYarns = () => {
+    let threads = app.threads
+    shown!.colors.forEach((c, slot) => (threads = pickThread(threads, slot, fromCatalog[slot] ? nearest[slot] : c)))
     app.threads = threads
+  }
+
+  /** The yarn rows: for each slot its picture color or the nearest catalog yarn, and the switch for all. */
+  const renderIndexedYarns = () => {
+    const ix = shown!
+    const all = (v: boolean) => fromCatalog.every((f) => f === v)
+    const swatch = (c: string) => `<span class="swatch" style="background-color:${c}"></span>`
+    const choice = (slot: number, catalog: boolean, c: string) =>
+      `<button class="yarnChoice${fromCatalog[slot] === catalog ? ' selected' : ''}" data-slot="${slot}" data-from="${
+        catalog ? 'catalog' : 'picture'
+      }" title="${catalog ? 'The nearest yarn in your catalog' : 'Exactly as in the picture'}">${swatch(c)}<code>${c}</code></button>`
+    $('indexedYarnsFrom').innerHTML =
+      `<button data-all="picture" class="${all(false) ? 'selected' : ''}" title="Each color exactly as in the picture">from the picture</button><button data-all="catalog" class="${all(true) ? 'selected' : ''}" title="The nearest yarn in your catalog for each color">from your catalog</button>`
+    $('indexedYarns').innerHTML = ix.colors
+      .map((c, slot) => {
+        const same = nearest[slot] === c
+        const note = fromCatalog[slot] || app.catalog.includes(c) ? 'in your catalog' : 'added to your catalog on Done'
+        // empty cells keep the columns lined up
+        return `<li><span class="slot">${slot + 1}</span>${choice(slot, false, c)}${
+          same ? '<span></span><span></span>' : `<span class="arrow">or</span>${choice(slot, true, nearest[slot])}`
+        }<span class="note">${note}</span></li>`
+      })
+      .join('')
+  }
+
+  /** A yarn choice clicked: for one slot, or all of them. */
+  const chooseIndexedYarns = (e: Event) => {
+    const t = e.target as HTMLElement
+    const all = t.closest<HTMLElement>('[data-all]')?.dataset.all
+    const one = t.closest<HTMLElement>('[data-slot]')
+    if (all) fromCatalog = fromCatalog.map(() => all === 'catalog')
+    else if (one) fromCatalog[Number(one.dataset.slot)] = one.dataset.from === 'catalog'
+    else return
+    applyIndexedYarns()
+    renderIndexedYarns()
+    paintKnitPreview()
   }
 
   /**
@@ -446,15 +498,7 @@ export function createImportDialog(app: ImportHost) {
     updateImportDone()
     app.opened()
     $('indexedSize').textContent = `${ix.width} × ${ix.height} stitches, ${ix.colors.length} colors`
-    const swatch = (c: string) => `<span class="swatch" style="background-color:${c}"></span>`
-    $('indexedYarns').innerHTML = ix.colors
-      .map(
-        (c, slot) =>
-          `<li><span class="slot">${slot + 1}</span>${swatch(c)}<code>${c}</code><span class="note">${
-            app.catalog.includes(c) ? 'in your catalog' : 'added to your catalog on Done'
-          }</span></li>`,
-      )
-      .join('')
+    renderIndexedYarns()
     paintKnitPreview()
     stitchLabel.textContent = `${app.width} × ${app.height} stitches, ${app.colors} colors`
   }
@@ -565,6 +609,7 @@ export function createImportDialog(app: ImportHost) {
 
   importModal.addEventListener('click', (e) => e.stopPropagation())
   $('indexedProcessBtn').addEventListener('click', () => onProcess?.())
+  $('indexedNote').addEventListener('click', chooseIndexedYarns)
   // knobs, in both stages
   importModal.addEventListener('input', (e) => {
     const input = e.target as HTMLInputElement
