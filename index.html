@@ -44,8 +44,6 @@
             <div id="brushMenu" class="brushMenu" hidden></div>
             <button id="undoBtn" class="tool first" data-tooltip="Undo (Ctrl+Z)"><i class="las la-undo"></i></button>
             <button id="redoBtn" class="tool" data-tooltip="Redo (Ctrl+Shift+Z)"><i class="las la-redo"></i></button>
-            <button id="clearBtn" class="tool first" data-tooltip="Clear canvas"><i class="las la-trash-alt"></i></button>
-            <button id="newBtn" class="tool" data-tooltip="New pattern (a blank one, added to the memory on its first stroke)"><i class="las la-file"></i></button>
 
             <div id="threadPicker" class="picker" hidden>
               <div id="threadSwatches"></div>
@@ -64,6 +62,7 @@
           <!-- files, machine, canvas size -->
           <div id="toolbar" class="toolbar right">
             <!-- Import and Machine open full-page views; each one's Done comes back here -->
+            <button id="newBtn" data-tooltip="New pattern"><i class="las la-file"></i></button>
             <button id="importViewBtn" data-tooltip="Import an image or photo"><i class="las la-file-upload"></i></button>
             <input id="filepicker" type="file" accept="image/png, image/jpeg" />
             <button id="galleryBtn" data-tooltip="Sample pixel art (Pixel Atlas)"><i class="las la-images"></i></button>

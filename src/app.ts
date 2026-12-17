@@ -6,7 +6,7 @@ import './app.sass'
 import { Passap } from './machines/passap.ts'
 import { Brother, BROTHER_MODELS } from './machines/brother.ts'
 import type { KnitPattern, Machine, StatusLevel } from './machines/types.ts'
-import { ask, asking } from './ask.ts'
+import { asking } from './ask.ts'
 import { $, clamp, getContext } from './util.ts'
 import { createImportDialog } from './import-dialog.ts'
 import { createSizePane, type Sized } from './size-pane.ts'
@@ -458,27 +458,6 @@ const stepHistory = (redo: boolean) => {
 
 // --- clear: every stitch to slot 0, after a confirmation; one undo step
 
-const askClear = async () => {
-  closeThreadPicker()
-  const ok = await ask({
-    title: 'Clear the canvas?',
-    text: 'Every stitch goes back to the background color (slot 1). You can undo it.',
-    ok: 'Clear',
-  })
-  if (ok) clearCanvas()
-}
-
-const clearCanvas = () => {
-  checkpoint()
-  cells = new Uint8Array(width * height)
-  // nothing of the image is left to redraw
-  importedImage = null
-  updatePatternInfo()
-  render()
-  saveState()
-  setStatus('Canvas cleared (undo brings it back)')
-}
-
 const undoBtn = $<HTMLButtonElement>('undoBtn')
 const redoBtn = $<HTMLButtonElement>('redoBtn')
 
@@ -506,6 +485,8 @@ const link = new CanvasLink()
 /** A change to the canvas: into the draft (not while importing: Done decides). */
 const syncDraft = () => {
   if (!(machine instanceof Brother) || importDialog.isOpen) return
+  // a blank canvas not in the memory yet (New): it joins on the first stroke that draws something
+  if (link.number === null && cells.every((c) => c === 0)) return
   link.sync(machine, getPattern())
   machinePage.synced(machine, link.error)
   updateMachineInfo()
@@ -675,7 +656,10 @@ const newPattern = () => {
   cells = new Uint8Array(width * height)
   showPattern()
   updateMachineInfo()
-  setStatus(`New pattern: ${width} × ${height}, ${colors} colors (added to the memory on your first stroke)`)
+  closeThreadPicker()
+  setStatus(
+    `New pattern: ${width} × ${height}, ${colors} colors (${machine instanceof Brother ? 'added to the memory on your first stroke; ' : ''}undo brings the last one back)`,
+  )
 }
 
 const tryConnectSerial = async () => {
@@ -697,8 +681,6 @@ const tryConnectSerial = async () => {
 /** The machine pickers in the machine page's views show the machine. */
 const updateMachineUI = () => {
   for (const pick of document.querySelectorAll<HTMLSelectElement>('select.machinePick')) pick.value = machine.id
-  // a memory of numbered patterns: a Brother's
-  $('newBtn').hidden = !(machine instanceof Brother)
   updateMachineInfo()
 }
 
@@ -1129,10 +1111,6 @@ const init = () => {
   const mac = /Mac|iPhone|iPad/.test(navigator.userAgent)
   undoBtn.dataset.tooltip = `Undo (${mac ? '⌘Z' : 'Ctrl+Z'})`
   redoBtn.dataset.tooltip = `Redo (${mac ? '⇧⌘Z' : 'Ctrl+Shift+Z'})`
-  $('clearBtn').addEventListener('click', (e) => {
-    e.stopPropagation()
-    if (!sizePane.isOpen) askClear()
-  })
   undoBtn.addEventListener('click', () => stepHistory(false))
   redoBtn.addEventListener('click', () => stepHistory(true))
   updateHistoryUI()
