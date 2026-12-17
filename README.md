@@ -8,7 +8,8 @@ Supported machines, picked from the toolbar:
 - **Passap E6000**: the pattern is streamed at 1200 baud.
 - **Brother KH-930 / 940 / 950i / 965i / 970**: the app emulates the FB-100 floppy drive at
   9600 baud, and the machine loads the pattern with its own "load from disk" command. See
-  [src/machines/brother/PROTOCOL.md](src/machines/brother/PROTOCOL.md).
+  [src/machines/brother/PROTOCOL.md](src/machines/brother/PROTOCOL.md), and for what the machine's
+  manuals say about its memory, the floppy commands and knitting: [docs/brother-manuals.md](docs/brother-manuals.md).
 
 ## Development
 
