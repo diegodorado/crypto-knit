@@ -705,10 +705,10 @@ async function testCanvasDraft() {
   assert.equal(r.number, 901)
   assert.match(r.error!, /999|bytes/)
   assert.deepEqual(working(brother)!.data, kept)
-  // ready to send: the canvas selected to knit
+  // ready to send: the first pattern selected to knit, always
   const send = memoryToSend(brother, b, 902)
   assert.ok('data' in send)
-  assert.equal(selectedNumber('KH-940', send.data), 902)
+  assert.equal(selectedNumber('KH-940', send.data), 901)
   assert.ok(hasUnloadedChanges(brother))
   // loaded and pulled back: no draft, the canvas found by its stitches
   const { port, km, close } = fakePort('KH-940')

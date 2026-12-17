@@ -34,7 +34,7 @@ export const GUIDES: Record<Model, ModelGuide> = {
     save: { keys: ['CE', '552', 'STEP'], confirm: ['STEP'] },
     loadTime: 'a few seconds',
     select: {
-      text: 'The pattern is set up on selector 2, centered on the needle bed (change it as usual if you like). Knit as usual.',
+      text: 'The first pattern is set up on selector 2, centered on the needle bed; to knit another, pick its number on the machine as usual. Knit as usual.',
     },
     doubleLength: 'DOUBLE LENGTH is set for you.',
   },
@@ -45,7 +45,7 @@ export const GUIDES: Record<Model, ModelGuide> = {
     save: { keys: ['CE', '552', 'STEP'], confirm: ['STEP'] },
     loadTime: 'about 42 seconds',
     select: {
-      text: 'The pattern is set up on selector 2, centered on the needle bed (change it as usual if you like). Knit as usual.',
+      text: 'The first pattern is set up on selector 2, centered on the needle bed; to knit another, pick its number on the machine as usual. Knit as usual.',
     },
     doubleLength: 'DOUBLE LENGTH is set for you.',
   },

@@ -2,9 +2,10 @@
 // as edited here (the draft): drawing changes that pattern in the draft, a new picture becomes a
 // new number, and the machine gets it all on the next load.
 import type { Brother } from './machines/brother.ts'
-import { addPattern, emptyMemory, patternsIn, replacePattern, selectPattern } from './machines/brother/compose.ts'
+import { addPattern, emptyMemory, patternsIn, replacePattern, select } from './machines/brother/compose.ts'
 import { patternKey } from './machines/brother/library.ts'
 import { fromSlots } from './machines/brother/pattern.ts'
+import { Track } from './machines/brother/track.ts'
 import { writeYarns } from './machines/brother/yarns.ts'
 import type { KnitPattern } from './machines/types.ts'
 import { DEFAULT_ASPECT, DEFAULT_THREADS } from './pattern.ts'
@@ -32,11 +33,16 @@ export function hasUnloadedChanges(m: Brother): boolean {
   return !mem || mem.data.length !== d.data.length || mem.data.some((b, i) => b !== d.data[i])
 }
 
-/** Save the draft with the yarns of its patterns noted in it, so the machine keeps them too. */
+/**
+ * Save the draft ready to load: the first pattern selected to knit (selector 2, centered; any
+ * other is picked on the machine as usual), and the yarns of all noted, so the machine keeps them.
+ */
 export function saveDraft(m: Brother, data: Uint8Array): Uint8Array {
   let stamped = data
   try {
-    stamped = writeYarns(m.model, data, patternsIn(m.model, data), (p) => m.library.metaFor(p))
+    const patterns = patternsIn(m.model, data)
+    if (patterns.length) stamped = select(new Track(m.model, data), patterns[0].number).data
+    stamped = writeYarns(m.model, stamped, patterns, (p) => m.library.metaFor(p))
   } catch {
     // a memory with problems is saved as it is (it can't be loaded anyway)
   }
@@ -108,12 +114,12 @@ export function syncToDraft(m: Brother, kp: KnitPattern, number: number | null):
 }
 
 /**
- * Get the memory ready to load with the canvas in it and selected to knit: the draft (or the
- * known memory) with the canvas synced. Returns the image, or an error if the canvas doesn't fit.
+ * Get the memory ready to load with the canvas in it: the draft (or the known memory) with the
+ * canvas synced, the first pattern selected. Returns the image, or an error if the canvas doesn't fit.
  */
 export function memoryToSend(m: Brother, kp: KnitPattern, number: number | null): { data: Uint8Array; number: number } | { error: string } {
   const r = syncToDraft(m, kp, number)
   if (r.error || r.number === null) return { error: r.error ?? 'Not in memory' }
-  const data = saveDraft(m, selectPattern(m.model, working(m)!.data, r.number).data)
+  const data = saveDraft(m, working(m)!.data)
   return { data, number: r.number }
 }

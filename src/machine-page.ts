@@ -5,11 +5,12 @@
 //            patterns), each pattern marked against the machine; Load (551), then knitting
 // A machine without a memory to pull (Passap) has Connection and a plain Send.
 import { Brother, type BrotherEvent } from './machines/brother.ts'
-import { bytesNeeded, deletePattern, emptyMemory, freeBytes, selectPattern, selectedNumber } from './machines/brother/compose.ts'
+import { bytesNeeded, deletePattern, emptyMemory, freeBytes } from './machines/brother/compose.ts'
 import { hasUnloadedChanges, saveDraft, syncToDraft, working } from './brother-draft.ts'
 import { patternKey } from './machines/brother/library.ts'
+import { ask } from './ask.ts'
 import { discErrorsHtml } from './machines/brother/errors.ts'
-import { asciiArt, inspectMemory, type Inspection, type StoredPattern } from './machines/brother/inspect.ts'
+import { inspectMemory, type Inspection, type StoredPattern } from './machines/brother/inspect.ts'
 import { fromSlots } from './machines/brother/pattern.ts'
 import type { KnitPattern, Machine } from './machines/types.ts'
 import { DEFAULT_ASPECT, DEFAULT_THREADS, SLOTS, toRgba, validSize } from './pattern.ts'
@@ -37,8 +38,6 @@ export interface MachinePageOptions {
   flush(): void
   /** Put a stored pattern on the canvas, as that number; `stay` keeps this page open. */
   openInEditor(p: EditorPattern, label: string, number: number, stay?: boolean): void
-  /** A blank canvas, the same size and colors, as a new number. */
-  newPattern(): void
   /** Connection or memory changed: the toolbar and status bar follow. */
   changed(): void
   /** Called once it closes (Done, Escape, or the app switching views). */
@@ -109,6 +108,17 @@ export function createMachinePage(o: MachinePageOptions) {
       p.number,
       stay,
     )
+  }
+
+  /**
+   * Put the memory's first pattern on the canvas (it always shows one of them), staying here; an
+   * empty memory leaves the canvas as it is, to be added on its next stroke.
+   */
+  const showFirst = (b: Brother) => {
+    const w = working(b)
+    const first = w ? inspectMemory(b.model, w.data).patterns.find((p) => p.stitches.length) : undefined
+    if (first && validSize(first.width, picture(first, b).height)) openPattern(first, b, true)
+    else o.setEditing(null)
   }
 
   /** The memories shown, for the previews and actions: the machine's and the one to send. */
@@ -275,7 +285,7 @@ export function createMachinePage(o: MachinePageOptions) {
       : `<p>Nothing known yet: pull to see what's in the machine.</p>`
     const rows = r
       ? r.patterns.length
-        ? `<ul class="memRows">${r.patterns.map((p, i) => row(m, p, i, r)).join('')}</ul>`
+        ? `<ul class="memRows">${r.patterns.map((p, i) => row(m, p, i)).join('')}</ul>`
         : `<p class="note">No patterns of yours (901 and up).</p>`
       : ''
     const problems = r ? r.problems.length + r.patterns.reduce((n, p) => n + p.problems.length, 0) : 0
@@ -289,12 +299,10 @@ export function createMachinePage(o: MachinePageOptions) {
   }
 
   /** One pattern in the machine, compact. */
-  const row = (m: Brother, p: StoredPattern, i: number, r: Inspection) => {
+  const row = (m: Brother, p: StoredPattern, i: number) => {
     const pic = picture(p, m)
-    const selected = p.number === Number(r.selected?.pattern)
     return `<li><canvas data-pattern="${i}" data-src="machine" data-size="${ROW_PREVIEW}"></canvas>
-      <b>${p.number}</b> <span>${p.width} × ${pic.height} · ${plural(pic.colors, 'color')}</span>
-      ${selected ? `<span class="badge">selected</span>` : ''}</li>`
+      <b>${p.number}</b> <span>${p.width} × ${pic.height} · ${plural(pic.colors, 'color')}</span></li>`
   }
 
   // 3. To send
@@ -306,10 +314,10 @@ export function createMachinePage(o: MachinePageOptions) {
     const state = !w
       ? `<p>An empty memory: the canvas is added to it as you draw. Loading it replaces what the machine has.</p>`
       : unloaded
-        ? `<p class="changed"><b>Changed here</b> ${esc(when(w.at))}: ${esc(diffText(m))}. Load to send it.</p>
+        ? `<p class="changed"><b>Changed here</b> ${esc(when(w.at))}: ${esc(diffText())}. Load to send it.</p>
            <div class="do"><button data-act="discard" class="quiet">Discard changes</button></div>`
         : `<p class="ok">Same as the machine.</p>`
-    const cards = r ? r.patterns.map((p, i) => card(m, p, i, r)).join('') : ''
+    const cards = r ? r.patterns.map((p, i) => card(m, p, i)).join('') : ''
     // free for patterns added here: past the table and the yarns kept in memory
     const free = w ? freeBytes(m.model, w.data) : 0
     const used = r ? r.size - 288 - free : 0
@@ -330,7 +338,7 @@ export function createMachinePage(o: MachinePageOptions) {
   }
 
   /** What the draft changes against the machine: new, changed, removed pattern numbers. */
-  const diffText = (m: Brother) => {
+  const diffText = () => {
     const before = new Map((shown.machine?.patterns ?? []).map((p) => [p.number, patternKey(p)]))
     const after = new Map((shown.send?.patterns ?? []).map((p) => [p.number, patternKey(p)]))
     const added = [...after.keys()].filter((n) => !before.has(n))
@@ -341,10 +349,8 @@ export function createMachinePage(o: MachinePageOptions) {
       changed.length ? `changed ${changed.join(', ')}` : '',
       removed.length ? `removed ${removed.join(', ')}` : '',
     ].filter(Boolean)
-    const sel = shown.send && selectedNumber(m.model, working(m)!.data)
-    const selBefore = shown.machine ? Number(shown.machine.selected?.pattern) : null
-    if (!parts.length && sel !== selBefore) parts.push(`starts with ${sel}`)
-    return parts.join(', ') || 'settings'
+    // same stitches: the yarns noted with them (or the machine's own selection) differ
+    return parts.join(', ') || 'yarns'
   }
 
   /** The canvas: which number it is, or that it isn't in this memory yet. */
@@ -355,9 +361,9 @@ export function createMachinePage(o: MachinePageOptions) {
     const s = link(m)
     const needed = bytesNeeded(pattern, m.model)
     const size = `${kp.width} × ${kp.height}, ${plural(kp.colors, 'color')}, ${kb(needed)}`
+    // on the canvas: its card says so
     if (n !== null && r?.patterns.some((p) => p.number === n)) {
-      return `<div class="do canvasLine"><p>On the canvas: <b>${n}</b> (${size})</p><button data-act="new" class="quiet">New pattern</button></div>
-        ${s.syncError ? `<p class="warn">The canvas's last change doesn't fit, so ${n} keeps the one before: ${esc(s.syncError)}</p>` : ''}`
+      return s.syncError ? `<p class="warn">The canvas's last change doesn't fit, so ${n} keeps the one before: ${esc(s.syncError)}</p>` : ''
     }
     const free = freeBytes(m.model, working(m)?.data ?? emptyMemory(m.model))
     const fits = needed <= free && pattern.height <= 999
@@ -371,7 +377,7 @@ export function createMachinePage(o: MachinePageOptions) {
   }
 
   /** A pattern as it will be in the machine, with what can be done with it. */
-  const card = (m: Brother, p: StoredPattern, i: number, r: Inspection) => {
+  const card = (m: Brother, p: StoredPattern, i: number) => {
     if (!p.stitches.length) {
       return `<li class="memPattern"><div class="info"><h3>${p.number}</h3>${p.problems.map((x) => `<p class="error">✗ ${esc(x)}</p>`).join('')}
         <div class="do"><button data-act="delete" data-number="${p.number}">Delete</button></div></div></li>`
@@ -381,17 +387,15 @@ export function createMachinePage(o: MachinePageOptions) {
       ? `<p class="yarns">${pic.threads.map((t) => `<span class="swatch" style="background:${t}" title="${t}"></span>`).join('')} yarns as sent ${esc(when(pic.meta.sentAt))}</p>`
       : `<p class="note">Yarns unknown (not sent from this browser): default colors.</p>`
     const canOpen = validSize(p.width, pic.height)
-    const isSelected = p.number === Number(r.selected?.pattern)
     const onCanvas = p.number === o.editing()
     const inMachine = shown.machine?.patterns.find((q) => q.number === p.number)
     const state = !inMachine ? 'new' : patternKey(inMachine) === patternKey(p) ? '' : 'changed'
     const badges = [
       onCanvas ? `<span class="badge canvas">on the canvas</span>` : '',
-      isSelected ? `<span class="badge" title="After loading, the machine is set to knit this pattern (selector 2, centered, row 1). You can still pick another on the machine.">starts after loading</span>` : '',
       state ? `<span class="badge new" title="Load to send it">${state}</span>` : '',
     ].join('')
-    return `<li class="memPattern${isSelected ? ' selected' : ''}${onCanvas ? ' onCanvas' : ''}">
-      <canvas data-pattern="${i}" data-src="send" ${canOpen && !onCanvas ? `data-act-open="${i}" title="Edit it on the canvas"` : ''}></canvas>
+    return `<li class="memPattern${onCanvas ? ' onCanvas' : ''}">
+      <canvas data-pattern="${i}" data-src="send" ${canOpen ? `data-act-open="${i}" title="Edit it on the canvas"` : ''}></canvas>
       <div class="info">
         <h3>${p.number} ${badges}</h3>
         <p>${p.width} stitches × ${pic.height} rows · ${pic.colors > 2 ? `${pic.colors} colors, double bed (${p.height} knitted rows)` : '2 colors, single bed'}</p>
@@ -399,10 +403,8 @@ export function createMachinePage(o: MachinePageOptions) {
         ${p.problems.map((x) => `<p class="error">✗ ${esc(x)}</p>`).join('')}
         ${p.warnings.map((x) => `<p class="note">! ${esc(x)}</p>`).join('')}
         <div class="do">
-          ${onCanvas ? '' : `<button data-act="open" data-pattern="${i}" ${canOpen ? '' : `disabled title="The editor takes 8 to 200 stitches by 8 to 400 rows"`}>Edit</button>`}
-          ${isSelected ? '' : `<button data-act="select" data-number="${p.number}" title="After loading, the machine is set to knit this one (selector 2, centered, row 1)">Start with this</button>`}
+          <button data-act="open" data-pattern="${i}" ${canOpen ? '' : `disabled title="The editor takes 8 to 200 stitches by 8 to 400 rows"`}>Edit</button>
           <button data-act="delete" data-number="${p.number}">Delete</button>
-          <button data-act="text" data-pattern="${i}">Text</button>
         </div>
       </div></li>`
   }
@@ -551,7 +553,7 @@ export function createMachinePage(o: MachinePageOptions) {
           s.load = null
           break
         case 'discard': {
-          if (!confirm('Discard the changes the machine doesn’t have yet?')) break
+          if (!(await ask({ title: 'Discard the changes?', text: 'The memory goes back to what the machine has, and so does the canvas.', ok: 'Discard' }))) break
           // the canvas's latest strokes go into the draft first, so none lands after the discard
           o.flush()
           b!.library.clearDraft()
@@ -559,7 +561,7 @@ export function createMachinePage(o: MachinePageOptions) {
           const n = o.editing()
           const p = n === null ? undefined : shown.machine?.patterns.find((q) => q.number === n)
           if (p) openPattern(p, b!, true)
-          else o.setEditing(null)
+          else showFirst(b!)
           break
         }
         case 'add': {
@@ -568,38 +570,18 @@ export function createMachinePage(o: MachinePageOptions) {
           o.setEditing(r.number)
           break
         }
-        case 'new':
-          o.newPattern()
-          return
         case 'delete':
-          if (!confirm(`Delete pattern ${number}? It leaves the machine on the next load.`)) break
+          if (!(await ask({ title: `Delete pattern ${number}?`, text: 'It leaves the machine on the next load.', ok: 'Delete' }))) break
           saveDraft(b!, deletePattern(b!.model, w!.data, number).data)
-          if (o.editing() === number) o.setEditing(null)
+          // the canvas always shows a pattern of the memory: the first, if its own is gone
+          if (o.editing() === number) showFirst(b!)
           break
-        case 'select':
-          saveDraft(b!, selectPattern(b!.model, w!.data, number).data)
-          break
-        case 'open':
-          openPattern(shown.send!.patterns[Number(btn.dataset.pattern)], b!)
-          return
-        case 'text': {
+        case 'open': {
           const p = shown.send!.patterns[Number(btn.dataset.pattern)]
-          const pic = picture(p, b!)
-          const text = [
-            `Pattern ${p.number} (${b!.model} memory, ${w!.draft ? 'draft' : w!.source} ${w!.at})`,
-            `Width: ${p.width} stitches`,
-            `Height: ${pic.height} rows${pic.colors > 2 ? ` (${p.height} knitted rows, ${pic.colors} passes per row)` : ''}`,
-            `Colors: ${pic.colors}${pic.meta ? ` (${pic.threads.join(', ')}, as sent ${pic.meta.sentAt})` : ' (yarns unknown)'}`,
-            `Stored: ${p.bytes} bytes, ${p.offset}..${p.offset + p.bytes} from the end of memory`,
-            `Check: ${p.problems.length ? p.problems.join('; ') : 'OK'}${p.warnings.length ? `; note: ${p.warnings.join('; ')}` : ''}`,
-            '',
-            pic.colors > 2 ? 'Top row first; digits are color numbers (memo).' : 'Top row first; # contrast, . background.',
-            '',
-            asciiArt(p),
-            '',
-          ].join('\n')
-          download(`${b!.model.toLowerCase()}-${p.number}-${stamp(w!.at)}.txt`, text, 'text/plain')
-          break
+          // already on the canvas: just go draw it
+          if (p.number === o.editing()) close()
+          else openPattern(p, b!)
+          return
         }
         case 'downloadMachine': {
           const known = b!.library.memory()
@@ -654,5 +636,5 @@ export function createMachinePage(o: MachinePageOptions) {
     if (m === machine) refresh()
   }
 
-  return { open, close, refresh, synced, get isOpen() { return !o.modal.hidden } }
+  return { open, close, refresh, synced, showFirst, get isOpen() { return !o.modal.hidden } }
 }

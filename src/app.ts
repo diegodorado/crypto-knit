@@ -656,7 +656,7 @@ const importImage = (src: string, name: string, done?: () => void, pixelated = f
   img.crossOrigin = 'anonymous'
   img.onload = () => {
     checkpoint()
-    editing = null
+    // the canvas's number is kept until Done says whether the picture replaces it or is a new one
     importedImage = { image: img, colors: [], crop: { ...NO_CROP }, view: { ...NO_VIEW }, pixelated, settings: loadSettings(pixelated), detection: null }
     done?.()
     openImportDialog(true)
@@ -1033,20 +1033,22 @@ const machinePage = createMachinePage({
     if (!stay) setView('draw')
     setStatus(stay ? `The canvas is back to ${label}` : `Editing ${label}`)
   },
-  newPattern() {
-    checkpoint()
-    editing = null
-    importedImage = null
-    cells = new Uint8Array(width * height)
-    setView('draw')
-    showPattern()
-    setStatus(`New pattern: ${width} × ${height}, ${colors} colors (added to the memory on your first stroke)`)
-  },
   changed: updateSerialBtn,
   closed: () => viewClosed('machine'),
 })
 
 const onSerialClick = () => setView('machine')
+
+/** A blank canvas, the same size and colors, as the memory's next number on its first stroke. */
+const newPattern = () => {
+  checkpoint()
+  editing = null
+  importedImage = null
+  cells = new Uint8Array(width * height)
+  showPattern()
+  updateMachineInfo()
+  setStatus(`New pattern: ${width} × ${height}, ${colors} colors (added to the memory on your first stroke)`)
+}
 
 const tryConnectSerial = async () => {
   const ports = await navigator.serial.getPorts()
@@ -1067,6 +1069,8 @@ const tryConnectSerial = async () => {
 /** The machine pickers in the machine page's views show the machine. */
 const updateMachineUI = () => {
   for (const pick of document.querySelectorAll<HTMLSelectElement>('select.machinePick')) pick.value = machine.id
+  // a memory of numbered patterns: a Brother's
+  $('newBtn').hidden = !(machine instanceof Brother)
   updateMachineInfo()
 }
 
@@ -1638,6 +1642,14 @@ const importEmpty = $('importEmpty')
 const setImportEmpty = (empty: boolean) => {
   importEmpty.hidden = !empty
   for (const el of importModal.querySelectorAll<HTMLElement>('.stage, #importDoneBtn, #importOtherBtn')) el.hidden = empty
+  updateImportDone()
+}
+
+/** For a Brother pattern on the canvas, Done replaces it, or the picture is added as a new one. */
+const updateImportDone = () => {
+  const replacing = machine instanceof Brother && editing !== null
+  $('importDoneBtn').textContent = replacing ? `Replace ${editing}` : 'Done'
+  $('importNewBtn').hidden = !replacing || !importEmpty.hidden
 }
 
 /**
@@ -1650,7 +1662,8 @@ const setView = (next: ViewId, push = true) => {
   // set first: closing the old view reports back, and must not switch again
   view = next
   if (prev === 'import') {
-    if (importEmpty.hidden) finishImport()
+    // left for another view: the picture is kept as a new pattern (nothing is replaced unasked)
+    if (importEmpty.hidden) finishImport(true)
     else closeImportDialog()
   }
   if (prev === 'machine') machinePage.close()
@@ -1675,8 +1688,12 @@ const viewClosed = (id: ViewId) => {
   writeViewUrl(true)
 }
 
-/** Done: yarns taken from the picture join the catalog. */
-const finishImport = () => {
+/**
+ * Done: yarns taken from the picture join the catalog. As new: the canvas leaves its pattern
+ * (kept as it was) and becomes the next number.
+ */
+const finishImport = (asNew = false) => {
+  if (asNew) editing = null
   if (importedImage?.settings.yarns === 'picture') threads.slice(0, colors).forEach(addYarn)
   closeImportDialog()
   showSize()
@@ -2125,7 +2142,12 @@ const init = () => {
     for (let slot = 0; slot < colors; slot++) useExactColor(slot)
     afterMatchChange()
   })
-  $('importDoneBtn').addEventListener('click', finishImport)
+  $('importDoneBtn').addEventListener('click', () => finishImport())
+  $('importNewBtn').addEventListener('click', () => finishImport(true))
+  $('newBtn').addEventListener('click', (e) => {
+    e.stopPropagation()
+    if (!sizeStart) newPattern()
+  })
   $('importOtherBtn').addEventListener('click', () => filepicker.click())
   $('importCancelBtn').addEventListener('click', cancelImport)
   // a stroke ends wherever the button is released
@@ -2338,7 +2360,14 @@ const init = () => {
 
   tryLoadState().then(bindCanvas)
   // after a pull the canvas is whichever pulled pattern has its stitches, if any
-  for (const b of brothers) b.listen((e) => e.type === 'pulled' && b === machine && bindCanvas())
+  // pulled: the canvas is the same pattern if the machine has it, else its first one
+  for (const b of brothers) {
+    b.listen((e) => {
+      if (e.type !== 'pulled' || b !== machine) return
+      bindCanvas()
+      if (editing === null) machinePage.showFirst(b)
+    })
+  }
   // a reload keeps the view (import needs its image, which isn't kept)
   const start = viewFromUrl()
   if (start !== 'import') setView(start, false)
