@@ -466,7 +466,7 @@ const updateHistoryUI = () => {
   redoBtn.disabled = !undoHistory.canRedo
 }
 
-// the pattern lives in the url hash, see encodeState
+// the pattern lives in the url hash (see encodeState), or on Cloudflare in localStorage: saveStateNow
 let saveId: ReturnType<typeof setTimeout> | undefined
 
 const saveState = () => {
@@ -499,30 +499,62 @@ const bindCanvas = () => {
   machinePage.refresh()
 }
 
-const saveStateNow = async () => {
-  clearTimeout(saveId)
-  const hash = await encodeState({ width, height, aspect, cells, threads, colors })
-  window.history.replaceState(null, '', `#${hash}`)
-}
-
 /** Built for Cloudflare: Share makes a short link (worker/index.ts); elsewhere the link is the pattern. */
 const SHORT_LINKS = import.meta.env.VITE_SHORT_LINKS === '1'
 
+/** On Cloudflare the pattern is kept here between visits, not in the address. */
+const PATTERN_KEY = 'pattern'
+
 /**
- * The pattern to open: the link's own (after the #, edits since included), or a short link's,
- * which the Worker puts in the page.
+ * On Cloudflare, the pattern as opened from (or made into) a short link: while the pattern is
+ * still this, the address is that link; the first edit takes the address back to the plain page,
+ * so the address bar only ever shows a link that has a preview.
  */
-const linkedPattern = () =>
-  location.hash.length > 1 ? location.hash : document.getElementById('sharedPattern')?.textContent?.trim()
+let sharedText: string | null = null
+
+/** The plain page, keeping the view (?view=…). */
+const plainUrl = () => `${import.meta.env.BASE_URL}${location.search}`
+
+/** Keep the pattern: in the address (the link is the pattern), or on Cloudflare in localStorage. */
+const saveStateNow = async () => {
+  clearTimeout(saveId)
+  const hash = await encodeState({ width, height, aspect, cells, threads, colors })
+  if (!SHORT_LINKS) window.history.replaceState(null, '', `#${hash}`)
+  else {
+    localStorage.setItem(PATTERN_KEY, hash)
+    if (sharedText !== null && hash !== sharedText) {
+      sharedText = null
+      window.history.replaceState(null, '', plainUrl())
+    }
+  }
+  return hash
+}
+
+/**
+ * The pattern to open: a long link's (after the #); on Cloudflare a short link's, which the Worker
+ * puts in the page, or else the one kept from the last visit.
+ */
+const linkedPattern = (): { text: string; from: 'hash' | 'short' | 'kept' } | null => {
+  if (location.hash.length > 1) return { text: location.hash, from: 'hash' }
+  if (!SHORT_LINKS) return null
+  const shared = document.getElementById('sharedPattern')?.textContent?.trim()
+  if (shared) return { text: shared, from: 'short' }
+  if (/^\/p\/[^/]+$/.test(location.pathname)) {
+    setStatus('This shared link was not found', 'warn')
+    window.history.replaceState(null, '', plainUrl())
+  }
+  const kept = localStorage.getItem(PATTERN_KEY)
+  return kept ? { text: kept, from: 'kept' } : null
+}
 
 const tryLoadState = async () => {
   const linked = linkedPattern()
-  if (!linked) {
-    if (SHORT_LINKS && /^\/p\/[^/]+$/.test(location.pathname)) setStatus('This shared link was not found', 'warn')
-    return
-  }
+  if (!linked) return
   try {
-    const state = await decodeState(linked)
+    const state = await decodeState(linked.text)
+    // a short link stays in the address until the pattern changes; a long one leaves it on Cloudflare
+    if (linked.from === 'short') sharedText = await encodeState(state)
+    if (SHORT_LINKS && linked.from === 'hash') window.history.replaceState(null, '', plainUrl())
     undoHistory.clear()
     updateHistoryUI()
     threads = state.threads
@@ -533,7 +565,7 @@ const tryLoadState = async () => {
     setCanvasSize(state.width, state.height, state)
     updateSelectedColor()
   } catch (e) {
-    setStatus(`Could not load the shared pattern: ${(e as Error).message}`, 'warn')
+    if (linked.from !== 'kept') setStatus(`Could not load the shared pattern: ${(e as Error).message}`, 'warn')
   }
 }
 
@@ -554,10 +586,10 @@ const onDownloadClick = () => {
 
 const onExportClick = () => downloadDataUrl('knit.jpg', knitCanvas.toDataURL('image/jpeg', 1.0))
 
-/** A short link for the pattern in the address bar (`#…`), or null if it can't be made. */
-const shortLink = async (): Promise<string | null> => {
+/** A short link for a pattern, or null if it can't be made. */
+const shortLink = async (hash: string): Promise<string | null> => {
   try {
-    const res = await fetch(`${import.meta.env.BASE_URL}api/share`, { method: 'POST', body: location.hash.slice(1) })
+    const res = await fetch(`${import.meta.env.BASE_URL}api/share`, { method: 'POST', body: hash })
     return res.ok ? ((await res.json()) as { url: string }).url : null
   } catch {
     return null
@@ -565,7 +597,7 @@ const shortLink = async (): Promise<string | null> => {
 }
 
 const onShareClick = async () => {
-  await saveStateNow()
+  const hash = await saveStateNow()
   if (!SHORT_LINKS) {
     try {
       await navigator.clipboard.writeText(location.href)
@@ -575,17 +607,28 @@ const onShareClick = async () => {
     }
     return
   }
-  // the link is ready only after a request; Safari copies only within the click, which a
-  // ClipboardItem given the promise keeps. Without a short link: the long one.
-  setStatus('Making a short link…')
-  const link = shortLink().then((url) => ({ url: url ?? location.href, short: !!url }))
+  // unchanged since opened or shared: the address is the link. Else one is made, which takes a
+  // request; Safari copies only within the click, which a ClipboardItem given the promise keeps.
+  // Without a short link: the long one.
+  const current = sharedText === hash ? `${location.origin}${location.pathname}` : null
+  if (!current) setStatus('Making a short link…')
+  const link = (current ? Promise.resolve(current) : shortLink(hash)).then((url) => ({
+    url: url ?? `${location.origin}${import.meta.env.BASE_URL}#${hash}`,
+    short: !!url,
+  }))
   try {
     if (typeof ClipboardItem !== 'undefined' && navigator.clipboard.write)
       await navigator.clipboard.write([
         new ClipboardItem({ 'text/plain': link.then(({ url }) => new Blob([url], { type: 'text/plain' })) }),
       ])
     else await navigator.clipboard.writeText((await link).url)
-    setStatus((await link).short ? 'Short link copied' : 'Share link copied (the short link could not be made)')
+    const { url, short } = await link
+    if (short && !current) {
+      // the address becomes the link, until the next edit
+      sharedText = hash
+      window.history.replaceState(null, '', `${new URL(url).pathname}${location.search}`)
+    }
+    setStatus(short ? 'Short link copied' : 'Share link copied (the short link could not be made)')
   } catch {
     setStatus('Could not copy the share link', 'error')
   }
