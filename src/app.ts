@@ -1,6 +1,7 @@
 import { KnitRenderer } from './knit-render.ts'
 import { type GalleryImage, loadGallery } from './gallery.ts'
 import { NO_VIEW } from './pipeline.ts'
+import { PREVIEW_BACKGROUND, PREVIEW_H, PREVIEW_W, previewLayout } from './share-preview.ts'
 import { History } from './history.ts'
 import './app.sass'
 import { Passap } from './machines/passap.ts'
@@ -587,10 +588,40 @@ const onDownloadClick = () => {
 const onExportClick = () => downloadDataUrl('knit.jpg', knitCanvas.toDataURL('image/jpeg', 1.0))
 
 /** A short link for a pattern, or null if it can't be made. */
+/** The pattern knitted (the shader of the knit view), laid out as the link preview: a JPEG. */
+const knitPreview = async (): Promise<Blob | null> => {
+  const { pw, ph, x0, y0 } = previewLayout(width, height, aspect)
+  const pattern = new ImageData(toRgba(cells, threads), width, height)
+  const knitted = document.createElement('canvas')
+  const renderer = new KnitRenderer(knitted)
+  renderer.draw(pattern, pw, ph, 1)
+  const out = document.createElement('canvas')
+  out.width = PREVIEW_W
+  out.height = PREVIEW_H
+  const context = getContext(out)
+  context.fillStyle = PREVIEW_BACKGROUND
+  context.fillRect(0, 0, PREVIEW_W, PREVIEW_H)
+  context.drawImage(knitted, x0, y0)
+  renderer.dispose()
+  return new Promise((resolve) => out.toBlob(resolve, 'image/jpeg', 0.9))
+}
+
+/**
+ * A short link for a pattern, or null if it can't be made. A new one gets its knitted preview
+ * before the link is given out, so a pasted link already shows it.
+ */
 const shortLink = async (hash: string): Promise<string | null> => {
+  const api = `${import.meta.env.BASE_URL}api/share`
   try {
-    const res = await fetch(`${import.meta.env.BASE_URL}api/share`, { method: 'POST', body: hash })
-    return res.ok ? ((await res.json()) as { url: string }).url : null
+    const res = await fetch(api, { method: 'POST', body: hash })
+    if (!res.ok) return null
+    const { id, url, hasPreview } = (await res.json()) as { id: string; url: string; hasPreview: boolean }
+    if (!hasPreview) {
+      // without it the link still works, with a flat preview
+      const preview = await knitPreview().catch(() => null)
+      if (preview) await fetch(`${api}/${id}/preview`, { method: 'POST', body: preview }).catch(() => null)
+    }
+    return url
   } catch {
     return null
   }

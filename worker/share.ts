@@ -1,9 +1,11 @@
-// Short links, the pure parts: an id for a pattern, its preview image and the page's meta tags.
+// Short links, the pure parts: an id for a pattern, its flat preview image (when the app sent no
+// knitted one), checking a sent preview, and the page's meta tags.
 // The Worker (index.ts) stores and serves them; these only see the pattern. The pattern is the
 // same text a long link carries after the # (src/pattern.ts), so a short link is only a name for it.
 
 import { hexToRgb } from '../src/color.ts'
 import type { PatternState } from '../src/pattern.ts'
+import { PREVIEW_BACKGROUND, PREVIEW_H, PREVIEW_W, previewLayout } from '../src/share-preview.ts'
 import { escapeHtml, toBase64Url } from '../src/util.ts'
 
 /** The longest pattern text taken (a 200 x 400 pattern of noise is about 27k characters). */
@@ -43,28 +45,50 @@ export function metaTags(s: PatternState, pageUrl: string, imageUrl: string): st
   return tags.map(([k, name, v]) => `<meta ${k}="${name}" content="${escapeHtml(v)}" />`).join('\n')
 }
 
-// --- the preview image: the pattern in its yarn colors on a plain background, at the size link
-// previews use (1.91:1), each stitch as tall as the stitch ratio makes it
+export { PREVIEW_H, PREVIEW_W }
 
-export const PREVIEW_W = 1200
-export const PREVIEW_H = 630
-const MARGIN = 40
-const BACKGROUND = '#ebe7df'
+// --- the preview the app sends: the pattern knitted, drawn by its shader (a JPEG)
+
+/** The largest preview taken. */
+export const MAX_PREVIEW_BYTES = 600 * 1024
+
+/** A JPEG's size from its frame header, or null if `bytes` isn't a JPEG. */
+export function jpegSize(bytes: Uint8Array): { width: number; height: number } | null {
+  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return null
+  let i = 2
+  while (i + 8 < bytes.length) {
+    if (bytes[i] !== 0xff) return null
+    const marker = bytes[i + 1]
+    // fill bytes, and markers without a length
+    if (marker === 0xff) i++
+    else if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) i += 2
+    // start of frame (not DHT, JPG or DAC, which share the range)
+    else if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc)
+      return { height: (bytes[i + 5] << 8) | bytes[i + 6], width: (bytes[i + 7] << 8) | bytes[i + 8] }
+    else i += 2 + ((bytes[i + 2] << 8) | bytes[i + 3])
+  }
+  return null
+}
+
+/** Why a sent preview isn't taken, or null if it is: a JPEG of the preview's size, not too big. */
+export function previewProblem(bytes: Uint8Array): string | null {
+  if (bytes.length > MAX_PREVIEW_BYTES) return 'too big'
+  const size = jpegSize(bytes)
+  if (!size) return 'not a JPEG'
+  if (size.width !== PREVIEW_W || size.height !== PREVIEW_H) return `not ${PREVIEW_W} x ${PREVIEW_H}`
+  return null
+}
+
+// --- the flat preview, when there's no knitted one: the pattern in its yarn colors, laid out as
+// the knitted one (src/share-preview.ts)
 
 /**
- * The preview as a PNG: indexed, 4 bits a pixel (the background and up to 4 yarns), compressed
+ * The flat preview as a PNG: indexed, 4 bits a pixel (the background and up to 4 yarns), compressed
  * with the platform's zlib. Rows of the same stitch row are packed once and copied.
  */
 export async function previewPng(s: PatternState, W = PREVIEW_W, H = PREVIEW_H): Promise<Uint8Array> {
-  const palette = [BACKGROUND, ...s.threads.slice(0, s.colors)].map((c) => hexToRgb(c))
-  // the stitch's size: whole pixels wide when there's room, as tall as the stitch ratio
-  let sx = Math.min((W - 2 * MARGIN) / s.width, (H - 2 * MARGIN) / (s.height * s.aspect))
-  if (sx >= 2) sx = Math.floor(sx)
-  const sy = sx * s.aspect
-  const pw = Math.round(sx * s.width)
-  const ph = Math.round(sy * s.height)
-  const x0 = Math.floor((W - pw) / 2)
-  const y0 = Math.floor((H - ph) / 2)
+  const palette = [PREVIEW_BACKGROUND, ...s.threads.slice(0, s.colors)].map((c) => hexToRgb(c))
+  const { sx, sy, pw, ph, x0, y0 } = previewLayout(s.width, s.height, s.aspect, W, H)
   const columnOf = Int32Array.from({ length: W }, (_, x) => {
     const c = Math.floor((x - x0) / sx)
     return x >= x0 && x < x0 + pw && c < s.width ? c : -1

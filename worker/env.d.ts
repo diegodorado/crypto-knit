@@ -9,16 +9,9 @@ declare global {
   }
 
   interface KVNamespace {
-    get(key: string, options?: { cacheTtl?: number }): Promise<string | null>
-    put(key: string, value: string): Promise<void>
-  }
-
-  interface ExecutionContext {
-    waitUntil(promise: Promise<unknown>): void
-  }
-
-  interface CacheStorage {
-    readonly default: Cache
+    get(key: string, options?: { type?: 'text'; cacheTtl?: number }): Promise<string | null>
+    get(key: string, options: { type: 'arrayBuffer'; cacheTtl?: number }): Promise<ArrayBuffer | null>
+    put(key: string, value: string | ArrayBuffer | ArrayBufferView): Promise<void>
   }
 
   interface HTMLRewriterElement {
