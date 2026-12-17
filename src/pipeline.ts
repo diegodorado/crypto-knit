@@ -1,5 +1,6 @@
 // The import pipeline, the pure parts: the image steps between loading a picture and reducing it
-// to a few yarn colors, each with one knob, plus the cleanup after. The steps run on a working
+// to a few yarn colors, each with one knob, plus what works on the stitches after: the outline
+// and the cleanup. The steps run on a working
 // copy `scale` times the stitch grid, so the filters can work below one stitch; then the image is
 // averaged down to one pixel per stitch.
 //
@@ -7,11 +8,12 @@
 // picture through the view (zoom, pan, rotation) needs a canvas (app.ts). This module only sees
 // RGBA arrays, and works out the view's transform.
 
+import { rgbToOklab } from './color.ts'
+import type { DitherMethod } from './dither.ts'
 import { SLOTS } from './pattern.ts'
 
 /** The image steps that can be turned off and reordered (they run after the view). */
-export type ImageStepId =
-  'background' | 'simplify' | 'brightness' | 'contrast' | 'saturation' | 'warmth' | 'sharpen' | 'outline'
+export type ImageStepId = 'background' | 'simplify' | 'brightness' | 'contrast' | 'saturation' | 'warmth' | 'sharpen'
 
 export const IMAGE_STEPS: ImageStepId[] = [
   'background',
@@ -21,7 +23,6 @@ export const IMAGE_STEPS: ImageStepId[] = [
   'saturation',
   'warmth',
   'sharpen',
-  'outline',
 ]
 
 export interface PipelineSettings {
@@ -43,18 +44,25 @@ export interface PipelineSettings {
   warmth: number
   /** Unsharp mask at stitch scale, 0..2. */
   sharpen: number
-  /** Darken edges so they become an outline of dark stitches, 0..1. */
+  /**
+   * On the stitches, 0..1 (0 = off): the darker side of an edge becomes a stitch of the darkest
+   * yarn, more edges the higher; dithering leaves those stitches alone (see outlineStitches).
+   */
   outline: number
   /** Yarns from the picture's own colors, or the nearest ones in the catalog. */
   yarns: 'picture' | 'catalog'
-  /** After the colors: patches smaller than this many stitches take the color around them (1 = off). */
+  /** After the colors: patches smaller than this many stitches take the color around them (1 = off). Not while dithering. */
   cleanup: number
+  /** How the colors are spread over the stitches: nearest color ('off') or a dithering method (dither.ts). */
+  dither: DitherMethod
+  /** 0..1: how much of the in-between tones the dithering makes. */
+  ditherStrength: number
 }
 
 /** For photos: what worked best for portraits so far; the steps that are off start at a useful value. */
 export const PHOTO_DEFAULTS: PipelineSettings = {
   order: [...IMAGE_STEPS],
-  off: ['background', 'brightness', 'saturation', 'warmth', 'outline'],
+  off: ['background', 'brightness', 'saturation', 'warmth'],
   softness: 0.3,
   simplify: 2,
   brightness: 0.15,
@@ -62,9 +70,11 @@ export const PHOTO_DEFAULTS: PipelineSettings = {
   saturation: 0.3,
   warmth: 0.3,
   sharpen: 0.8,
-  outline: 0.5,
+  outline: 0,
   yarns: 'catalog',
   cleanup: 2,
+  dither: 'off',
+  ditherStrength: 1,
 }
 
 /** For pixel art: every image step off, nothing that blurs or shifts its colors. */
@@ -82,11 +92,16 @@ export const withStep = (s: PipelineSettings, id: ImageStepId, on: boolean): Pip
   off: on ? s.off.filter((x) => x !== id) : [...new Set([...s.off, id])],
 })
 
-/** A saved order, if it still names every image step once; else the default. */
-export const validOrder = (order: unknown): ImageStepId[] =>
-  Array.isArray(order) && order.length === IMAGE_STEPS.length && IMAGE_STEPS.every((id) => order.includes(id))
-    ? (order as ImageStepId[])
+/**
+ * A saved order, if it still names every image step once (steps that are gone, like Outline, now
+ * on the stitches, are left out); else the default.
+ */
+export const validOrder = (order: unknown): ImageStepId[] => {
+  const known = Array.isArray(order) ? order.filter((id) => IMAGE_STEPS.includes(id)) : []
+  return known.length === IMAGE_STEPS.length && IMAGE_STEPS.every((id) => known.includes(id))
+    ? (known as ImageStepId[])
     : [...IMAGE_STEPS]
+}
 
 export interface Knob {
   key: keyof PipelineSettings
@@ -132,14 +147,16 @@ export const IMAGE_STEP_INFO: Record<ImageStepId, { label: string; knob: Knob; h
     knob: { key: 'sharpen', min: 0, max: 2, step: 0.05 },
     hint: 'Crisper details at the scale of a stitch',
   },
-  outline: {
-    label: 'Outline',
-    knob: { key: 'outline', min: 0, max: 1, step: 0.05 },
-    hint: 'Darken edges into an outline',
-  },
 }
 
 export const CLEANUP_KNOB: Knob = { key: 'cleanup', min: 1, max: 6, step: 1 }
+
+export const OUTLINE_KNOB: Knob = { key: 'outline', min: 0, max: 1, step: 0.05 }
+
+export const DITHER_STRENGTH_KNOB: Knob = { key: 'ditherStrength', min: 0, max: 1, step: 0.05 }
+
+/** The cleanup would erase a dither's single stitches: it is off while dithering. */
+export const cleanupSize = (s: PipelineSettings) => (s.dither === 'off' ? s.cleanup : 1)
 
 /**
  * How the picture sits in the frame the image steps work on, set per picture (not remembered):
@@ -212,7 +229,7 @@ export function panBy(view: View, rect: Rect, W: number, H: number, dx: number, 
 export const WORK_LONG_SIDE = 384
 
 /**
- * Pixels per "stitch" for the steps that work at stitch scale (sharpen, outline): a stitch of a
+ * Pixels per "stitch" for the steps that work at stitch scale (sharpen): a stitch of a
  * pattern 96 stitches across the work image.
  */
 export const STEP_SCALE = WORK_LONG_SIDE / 96
@@ -557,24 +574,6 @@ export function processImage(
         }),
       )
     },
-    outline: () => {
-      if (!s.outline) return
-      const l = new Float32Array(n)
-      for (let i = 0; i < n; i++) l[i] = luma(ch[0][i], ch[1][i], ch[2][i])
-      const soft = boxBlur(l, w, h, Math.max(1, Math.round(scale / 3)))
-      const edge = new Float32Array(n)
-      for (let y = 1; y < h - 1; y++)
-        for (let x = 1; x < w - 1; x++) {
-          const i = y * w + x
-          const gx =
-            soft[i - w + 1] + 2 * soft[i + 1] + soft[i + w + 1] - soft[i - w - 1] - 2 * soft[i - 1] - soft[i + w - 1]
-          const gy =
-            soft[i + w - 1] + 2 * soft[i + w] + soft[i + w + 1] - soft[i - w - 1] - 2 * soft[i - w] - soft[i - w + 1]
-          // a strong edge at stitch scale is about 0.3 here
-          edge[i] = clamp01(Math.hypot(gx, gy) * (scale / 1.2))
-        }
-      ch = blend(ch.map((c) => c.map((v, i) => v * (1 - s.outline * edge[i]))))
-    },
   }
   let key = ''
   const order = validOrder(s.order)
@@ -620,6 +619,39 @@ export function downsample(rgba: Uint8ClampedArray | Uint8Array, w: number, h: n
           for (let c = 0; c < 4; c++) sum[c] += rgba[p + c]
         }
       for (let c = 0; c < 4; c++) out[(y * ow + x) * 4 + c] = sum[c] / (k * k)
+    }
+  return out
+}
+
+/** Outline at full strength: a stitch this much darker (OKLab lightness) than a neighbor is on an edge. */
+const OUTLINE_MIN_STEP = 0.05
+/** Outline near 0: only steps this large count. */
+const OUTLINE_MAX_STEP = 0.5
+
+/**
+ * The outline, on the stitches: those darker than one of their 4 neighbors by more than a step
+ * that shrinks as `amount` (0..1) grows. Only the darker side of an edge is marked, so the line is
+ * one stitch thick and sits on the dark shape (a thin dark line is marked whole). Transparent
+ * stitches, and those outside `inside` if given, are not marked and don't count as neighbors.
+ */
+export function outlineStitches(
+  rgba: Uint8ClampedArray | Uint8Array,
+  w: number,
+  h: number,
+  amount: number,
+  inside?: Uint8Array | null,
+): Uint8Array {
+  const out = new Uint8Array(w * h)
+  if (amount <= 0) return out
+  const step = OUTLINE_MIN_STEP + (OUTLINE_MAX_STEP - OUTLINE_MIN_STEP) * (1 - Math.min(1, amount))
+  const counts = (i: number) => rgba[i * 4 + 3] >= 128 && (!inside || inside[i])
+  const L = Float32Array.from({ length: w * h }, (_, i) => rgbToOklab(rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2]).L)
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x
+      if (!counts(i)) continue
+      const near = [x > 0 && i - 1, x < w - 1 && i + 1, y > 0 && i - w, y < h - 1 && i + w]
+      for (const j of near) if (j !== false && counts(j) && L[j] - L[i] > step) out[i] = 1
     }
   return out
 }

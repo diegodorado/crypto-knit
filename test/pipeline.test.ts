@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import {
   CLEANUP_KNOB,
+  DITHER_STRENGTH_KNOB,
   IMAGE_STEPS,
   IMAGE_STEP_INFO,
   PHOTO_DEFAULTS,
@@ -20,6 +21,8 @@ import {
   resampleArea,
   WORK_LONG_SIDE,
   NO_VIEW,
+  OUTLINE_KNOB,
+  outlineStitches,
   viewTransform,
   applyAffine,
   panBy,
@@ -92,8 +95,8 @@ function testBackgroundAndStop() {
   assert.deepEqual([...softenMask(Float32Array.from([0.4, 0.6]), 0)], [0, 1])
 }
 
-function testSharpenOutline() {
-  // a vertical edge: sharpening overshoots on both sides, the outline darkens it
+function testSharpenSimplify() {
+  // a vertical edge: sharpening overshoots on both sides
   const w = 12,
     h = 6
   const rgba = gray(w, h, 60)
@@ -101,9 +104,6 @@ function testSharpenOutline() {
   const at = (out: Uint8ClampedArray, x: number) => out[(3 * w + x) * 4]
   const sharp = processImage(rgba, w, h, 2, { ...NEUTRAL, sharpen: 1 })
   assert.ok(at(sharp, 5) < 60 && at(sharp, 6) > 180, `overshoot ${at(sharp, 5)} ${at(sharp, 6)}`)
-  const lined = processImage(rgba, w, h, 2, { ...NEUTRAL, outline: 1 })
-  assert.ok(at(lined, 6) < 120, `edge darkened: ${at(lined, 6)}`)
-  assert.ok(at(lined, 0) === 60 && at(lined, 11) === 180, 'flat areas untouched')
   // simplify keeps the edge, smooths the noise
   const noisy = gray(w, h, 60)
   noisy.set([90, 90, 90, 255], (2 * w + 2) * 4)
@@ -111,6 +111,28 @@ function testSharpenOutline() {
   assert.ok(smooth[(2 * w + 2) * 4] < 80, `speck smoothed: ${smooth[(2 * w + 2) * 4]}`)
   const edge = processImage(rgba, w, h, 2, { ...NEUTRAL, simplify: 3 })
   assert.ok(at(edge, 4) < 70 && at(edge, 7) > 170, 'edge kept')
+}
+
+function testOutlineStitches() {
+  // dark on the left, light on the right: the darker side of the edge, one stitch thick
+  const w = 8,
+    h = 3
+  const rgba = gray(w, h, 200)
+  for (let i = 0; i < w * h; i++) if (i % w < 4) rgba.fill(50, i * 4, i * 4 + 3)
+  const marked = (o: Uint8Array) => [...o].flatMap((v, i) => (v ? [i] : []))
+  assert.deepEqual(marked(outlineStitches(rgba, w, h, 0.5)), [3, 11, 19])
+  assert.deepEqual(marked(outlineStitches(rgba, w, h, 0)), [], 'off at 0')
+  // a soft step counts only at a higher outline
+  const soft = gray(w, h, 120)
+  for (let i = 0; i < w * h; i++) if (i % w < 4) soft.fill(100, i * 4, i * 4 + 3)
+  assert.deepEqual(marked(outlineStitches(soft, w, h, 0.2)), [])
+  assert.deepEqual(marked(outlineStitches(soft, w, h, 1)), [3, 11, 19])
+  // a thin dark line is marked whole; stitches outside the picture don't count
+  const line = gray(w, h, 200)
+  for (let y = 0; y < h; y++) line.fill(50, (y * w + 5) * 4, (y * w + 5) * 4 + 3)
+  assert.deepEqual(marked(outlineStitches(line, w, h, 0.5)), [5, 13, 21])
+  const inside = Uint8Array.from({ length: w * h }, (_, i) => +(i % w < 4))
+  assert.deepEqual(marked(outlineStitches(rgba, w, h, 0.5, inside)), [], 'the edge of the picture is no edge')
 }
 
 function testDownsample() {
@@ -189,6 +211,9 @@ function testOnOffAndOrder() {
   // a broken saved order falls back to the default
   assert.deepEqual(validOrder(['simplify']), IMAGE_STEPS)
   assert.deepEqual(validOrder([...IMAGE_STEPS].reverse()), [...IMAGE_STEPS].reverse())
+  // a saved order from when Outline was an image step keeps the rest of its order
+  const old = [...IMAGE_STEPS].reverse()
+  assert.deepEqual(validOrder([...old.slice(0, 3), 'outline', ...old.slice(3)]), old)
   assert.ok(isOn(withStep(PIXEL_DEFAULTS, 'sharpen', true), 'sharpen'))
   assert.ok(
     IMAGE_STEPS.every((id) => !isOn(PIXEL_DEFAULTS, id)),
@@ -218,7 +243,7 @@ function testCache() {
   for (const change of changes) {
     s = change(s)
     for (const m of [mask, null])
-      for (const stop of [undefined, 'contrast', 'outline'] as const) {
+      for (const stop of [undefined, 'contrast', 'sharpen'] as const) {
         const fresh = processImage(rgba, w, h, 2, s, m, stop)
         const cached = processImage(rgba, w, h, 2, s, m, stop, cache)
         assert.deepEqual([...cached], [...fresh], `${JSON.stringify(s)} stop ${stop}`)
@@ -278,6 +303,9 @@ function testSteps() {
   const keys = new Set([
     ...Object.values(IMAGE_STEP_INFO).map((i) => i.knob.key),
     CLEANUP_KNOB.key,
+    DITHER_STRENGTH_KNOB.key,
+    OUTLINE_KNOB.key,
+    'dither',
     'order',
     'off',
     'yarns',
@@ -289,7 +317,8 @@ for (const t of [
   testNeutral,
   testTones,
   testBackgroundAndStop,
-  testSharpenOutline,
+  testSharpenSimplify,
+  testOutlineStitches,
   testDownsample,
   testWorkSizeAndCover,
   testResampleArea,

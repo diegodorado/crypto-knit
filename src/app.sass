@@ -816,6 +816,14 @@ $status-height: 28px
       gap: 8px
       height: 40px
       font-size: 15px
+      // a row of choices that may need two lines
+      &.wrap
+        height: auto
+        min-height: 40px
+        padding: 6px 0
+        box-sizing: border-box
+        .choices
+          flex-wrap: wrap
       .name
         flex: none
         width: 80px

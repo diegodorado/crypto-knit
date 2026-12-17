@@ -5,10 +5,12 @@ import {
   applyAffine,
   type Affine,
   cleanup,
+  cleanupSize,
   coverBox,
   type ImageStepId,
   isOn,
   newStepCache,
+  outlineStitches,
   PHOTO_DEFAULTS,
   type PipelineSettings,
   PIXEL_DEFAULTS,
@@ -22,8 +24,8 @@ import {
   workSize,
 } from './pipeline.ts'
 import { rgbToOklab } from './color.ts'
+import { ditherCells, validDither } from './dither.ts'
 import {
-  cellsFromImage,
   type Crop,
   type ImageColors,
   indexImage,
@@ -215,16 +217,26 @@ export const pipelineCells = (held: Held, fit: Fit, catalog: string[], repalette
   }
   const person =
     alpha && personIsYarn(colors) ? Uint8Array.from({ length: w * h }, (_, i) => +(alpha[i * 4 + 3] >= 128)) : undefined
-  const raw = cellsFromImage(small, held.colors, person)
   // outside the picture (a negative crop, or zoomed out past its edges): the yarn most used
   // along the picture's edge, so its background carries on
   const inside = coverage(held, view, W, H, box, w, h)
+  // the face's features stay undithered and the outline is the darkest yarn; the cleanup leaves both alone
+  const featureStitches = features.length ? keepAround(features, w, h) : undefined
+  const outline = outlineStitches(small, w, h, s.outline, inside)
+  const raw = ditherCells(
+    small,
+    w,
+    h,
+    held.colors,
+    { method: s.dither, strength: s.ditherStrength },
+    { foreground: person, outline, plain: featureStitches },
+  )
   if (inside) {
     const fill = edgeYarn(raw, inside, w, h)
     raw.forEach((_, i) => inside[i] || (raw[i] = fill))
   }
-  const keep = features.length ? keepAround(features, w, h) : undefined
-  return { raw, cells: cleanup(raw, w, h, s.cleanup, keep) }
+  const keep = featureStitches ? featureStitches.map((k, i) => k | outline[i]) : outline
+  return { raw, cells: cleanup(raw, w, h, cleanupSize(s), keep) }
 }
 
 /** A plain opaque canvas, drawn in place of the picture to see what it covers. */
@@ -303,6 +315,9 @@ export const loadSettings = (pixelated: boolean): PipelineSettings => {
       out.order = validOrder(saved.order)
       if (Array.isArray(saved.off)) out.off = defaults.order.filter((id) => saved.off.includes(id))
       if (out.yarns !== 'picture') out.yarns = 'catalog'
+      if (!validDither(out.dither)) out.dither = 'off'
+      // Outline was an image step, off by being in `off`: now it's off at 0
+      if (Array.isArray(saved.off) && saved.off.includes('outline')) out.outline = 0
       return out
     }
   } catch {

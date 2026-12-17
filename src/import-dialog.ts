@@ -1,7 +1,7 @@
 // The import dialog, both stages always in view. 1, Image: the view (zoom, pan, rotation, always
 // first), then the image steps (can be turned off and reordered), each with a knob and an eye,
 // beside the image before the colors. 2, Stitches: size, stitch ratio, how many colors, yarns from
-// the picture or the catalog, the cleanup, beside the final stitches. Opened by every import;
+// the picture or the catalog, the dithering, the outline and the cleanup, beside the final stitches. Opened by every import;
 // everything in it is one undo step, which Cancel (in the app) takes back.
 import {
   type Held,
@@ -14,6 +14,7 @@ import {
   yarnsFor,
 } from './import-image.ts'
 import { hexToOklab } from './color.ts'
+import { DITHER_INFO, DITHER_METHODS, type DitherMethod } from './dither.ts'
 import { KnitRenderer } from './knit-render.ts'
 import type { StatusLevel } from './machines/types.ts'
 import {
@@ -29,11 +30,13 @@ import {
 } from './pattern.ts'
 import {
   CLEANUP_KNOB,
+  DITHER_STRENGTH_KNOB,
   IMAGE_STEP_INFO,
   type ImageStepId,
   isOn,
   type Knob,
   NO_VIEW,
+  OUTLINE_KNOB,
   panBy,
   type PipelineSettings,
   validOrder,
@@ -126,6 +129,9 @@ export function createImportDialog(app: ImportHost) {
   let previewStep: ImageStepId | 'view' | null = null
 
   const currentMatches = () => (app.held ? yarnMatches(app.held.colors, app.threads, app.colors) : [])
+
+  /** Knobs that only change how the same yarns go on the stitches: no new palette. */
+  const STITCH_ONLY: (keyof PipelineSettings)[] = [DITHER_STRENGTH_KNOB.key, OUTLINE_KNOB.key]
 
   const formatKnob = (value: number, step: number) => (step >= 1 ? `${value}` : value.toFixed(2))
 
@@ -268,7 +274,7 @@ export function createImportDialog(app: ImportHost) {
     if (!held) return
     held.view = view
     updateViewRows()
-    scheduleRerun()
+    scheduleRerun(true)
   }
 
   /** Drag the stage 1 preview to pan, scroll on it to zoom. */
@@ -328,7 +334,12 @@ export function createImportDialog(app: ImportHost) {
     <div class="field"><span class="name">Colors</span><span class="choices">${[2, 3, 4]
       .map((n) => `<button data-colors="${n}">${n}</button>`)
       .join('')}</span></div>
-    <div class="field" title="Patches smaller than this many stitches take the color around them"><span class="name">Cleanup</span><span class="control">${knobInput(CLEANUP_KNOB)}</span></div>
+    <div class="field wrap" title="Mix two yarns stitch by stitch for the tones between them"><span class="name">Dither</span><span class="choices">${DITHER_METHODS.map(
+      (m) => `<button data-dither="${m}" title="${DITHER_INFO[m].hint}">${DITHER_INFO[m].label}</button>`,
+    ).join('')}</span></div>
+    <div class="field" title="How much of the in-between tones the dithering makes: 0 is the nearest yarn"><span class="name">Strength</span><span class="control">${knobInput(DITHER_STRENGTH_KNOB)}</span></div>
+    <div class="field" title="The darker side of edges in the darkest yarn, one stitch thick; the dithering goes around it. Higher: more edges"><span class="name">Outline</span><span class="control">${knobInput(OUTLINE_KNOB)}</span></div>
+    <div class="field" title="Patches smaller than this many stitches take the color around them (off while dithering: it would erase the dither)"><span class="name">Cleanup</span><span class="control">${knobInput(CLEANUP_KNOB)}</span></div>
     <details class="group yarnGroup"><summary class="field" title="Show the yarn for each color"><span class="name">Yarns</span><span class="choices">
       <button data-yarns="picture" title="Each color exactly as in the picture">from the picture</button>
       <button data-yarns="catalog" title="The nearest yarn in your catalog for each color">from your catalog</button>
@@ -375,7 +386,16 @@ export function createImportDialog(app: ImportHost) {
       b.classList.toggle('selected', Number(b.dataset.colors) === app.colors)
     for (const b of stitchControls.querySelectorAll<HTMLElement>('[data-yarns]'))
       b.classList.toggle('selected', b.dataset.yarns === held.settings.yarns)
-    updateKnob(stitchControls, CLEANUP_KNOB, held.settings)
+    const dithering = held.settings.dither !== 'off'
+    for (const b of stitchControls.querySelectorAll<HTMLElement>('[data-dither]'))
+      b.classList.toggle('selected', b.dataset.dither === held.settings.dither)
+    updateKnob(stitchControls, CLEANUP_KNOB, held.settings, !dithering)
+    if (dithering)
+      stitchControls.querySelector(`[data-knob="${CLEANUP_KNOB.key}"]`)!.nextElementSibling!.textContent = 'off'
+    updateKnob(stitchControls, DITHER_STRENGTH_KNOB, held.settings, dithering)
+    updateKnob(stitchControls, OUTLINE_KNOB, held.settings)
+    if (!held.settings.outline)
+      stitchControls.querySelector(`[data-knob="${OUTLINE_KNOB.key}"]`)!.nextElementSibling!.textContent = 'off'
     for (const input of stitchControls.querySelectorAll<HTMLInputElement>('[data-size]'))
       input.value = `${input.dataset.size === 'width' ? app.width : app.height}`
     for (const input of stitchControls.querySelectorAll<HTMLInputElement>('[data-aspect]'))
@@ -550,22 +570,36 @@ export function createImportDialog(app: ImportHost) {
   }
 
   let rerunFrame = 0
+  /** Whether the redraw waiting for the next frame makes a new palette. */
+  let pendingRepalette = false
 
   /** A knob moved: redraw on the next frame (a dragged slider fires faster than that). */
-  const scheduleRerun = () => {
+  const scheduleRerun = (repalette: boolean) => {
     cancelAnimationFrame(rerunFrame)
-    rerunFrame = requestAnimationFrame(() => rerunPipeline(true))
+    pendingRepalette ||= repalette
+    rerunFrame = requestAnimationFrame(() => {
+      const again = pendingRepalette
+      pendingRepalette = false
+      rerunPipeline(again)
+    })
   }
 
-  /** A setting changed in the dialog: keep it for next time and redraw. */
-  const changeSettings = (settings: PipelineSettings, now = false) => {
+  /**
+   * A setting changed in the dialog: keep it for next time and redraw, with a new palette unless
+   * `repalette` is false (the dithering only spreads the same yarns differently, so comparing
+   * methods keeps the yarns).
+   */
+  const changeSettings = (settings: PipelineSettings, now = false, repalette = true) => {
     const held = app.held
     if (!held) return
     held.settings = settings
     saveSettings(held)
     updateImportControls()
-    if (now) rerunPipeline(true)
-    else scheduleRerun()
+    if (now) {
+      cancelAnimationFrame(rerunFrame)
+      rerunPipeline(repalette || pendingRepalette)
+      pendingRepalette = false
+    } else scheduleRerun(repalette)
     ensureDetection()
   }
 
@@ -629,7 +663,8 @@ export function createImportDialog(app: ImportHost) {
   importModal.addEventListener('input', (e) => {
     const input = e.target as HTMLInputElement
     const key = input.dataset.knob as keyof PipelineSettings | undefined
-    if (key && app.held) changeSettings({ ...app.held.settings, [key]: Number(input.value) })
+    if (key && app.held)
+      changeSettings({ ...app.held.settings, [key]: Number(input.value) }, false, !STITCH_ONLY.includes(key))
     const viewKey = input.dataset.viewKnob as keyof View | undefined
     if (viewKey && app.held) changeView({ ...app.held.view, [viewKey]: Number(input.value) })
     if (input.dataset.aspect !== undefined && input.type === 'range') setImportAspect(Number(input.value))
@@ -672,6 +707,9 @@ export function createImportDialog(app: ImportHost) {
     if (count) app.setColors(Number(count.dataset.colors))
     const yarns = target.closest<HTMLElement>('[data-yarns]')?.dataset.yarns as 'picture' | 'catalog' | undefined
     if (yarns && app.held && yarns !== app.held.settings.yarns) changeSettings({ ...app.held.settings, yarns }, true)
+    const dither = target.closest<HTMLElement>('[data-dither]')?.dataset.dither as DitherMethod | undefined
+    if (dither && app.held && dither !== app.held.settings.dither)
+      changeSettings({ ...app.held.settings, dither }, true, false)
   })
   matchRows.addEventListener('click', (e) => {
     const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-slot]')
