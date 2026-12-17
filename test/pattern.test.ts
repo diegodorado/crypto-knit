@@ -1,9 +1,34 @@
 // Run: yarn test
 import assert from 'node:assert/strict'
 import { hexToOklab } from '../src/color.ts'
-import { DEFAULT_CATALOG as C, brushRect, cellsFromImage, reduceColors, yarnMatches, cropCells, decodeState, encodeState, floodFill, indexImage, moveSlot, pickThread, resample, sortByHue, stamp, strokeLine, toRgba } from '../src/pattern.ts'
+import {
+  DEFAULT_CATALOG as C,
+  brushRect,
+  cellsFromImage,
+  reduceColors,
+  yarnMatches,
+  cropCells,
+  decodeState,
+  encodeState,
+  floodFill,
+  indexImage,
+  moveSlot,
+  pickThread,
+  resample,
+  sortByHue,
+  stamp,
+  strokeLine,
+  toRgba,
+} from '../src/pattern.ts'
 
-const SIZES: [number, number][] = [[32, 32], [8, 8], [60, 24], [24, 60], [200, 400], [33, 17]]
+const SIZES: [number, number][] = [
+  [32, 32],
+  [8, 8],
+  [60, 24],
+  [24, 60],
+  [200, 400],
+  [33, 17],
+]
 
 async function testRoundTrip() {
   for (const [width, height] of SIZES) {
@@ -26,7 +51,15 @@ async function testRoundTrip() {
     const cells = Uint8Array.from({ length: 64 }, (_, i) => i % colors)
     const threads = ['#38ee88', '#111111', '#123abc', '#ff55ff']
     const hash = await encodeState({ width: 8, height: 8, aspect: 1.5, cells, threads, colors })
-    assert.ok(hash.startsWith(`${threads.slice(0, colors).map((t) => t.slice(1)).join('-')}.8x8`), hash)
+    assert.ok(
+      hash.startsWith(
+        `${threads
+          .slice(0, colors)
+          .map((t) => t.slice(1))
+          .join('-')}.8x8`,
+      ),
+      hash,
+    )
     const back = await decodeState(hash)
     assert.equal(back.colors, colors)
     assert.deepEqual(back.threads.slice(0, colors), threads.slice(0, colors))
@@ -39,7 +72,14 @@ async function testRoundTrip() {
   await assert.rejects(decodeState('#0123.201x10.AAAA'), /unsupported size/)
   await assert.rejects(decodeState('#0123.32x32@9.AAAA'), /stitch ratio/)
   // whole-number ratio, and links from before the ratio get the default
-  const two = await encodeState({ width: 8, height: 8, aspect: 2, cells: new Uint8Array(64), threads: C.slice(0, 4), colors: 4 })
+  const two = await encodeState({
+    width: 8,
+    height: 8,
+    aspect: 2,
+    cells: new Uint8Array(64),
+    threads: C.slice(0, 4),
+    colors: 4,
+  })
   assert.ok(two.includes('.8x8@2.'))
   assert.equal((await decodeState(two)).aspect, 2)
   assert.equal((await decodeState(two.replace('@2', ''))).aspect, 1.5)
@@ -123,7 +163,10 @@ function testIndexImage() {
   for (const n of [2, 3]) {
     const few = indexImage(toRgba(cells, colors), size, size, C, n)
     assert.equal(few.colors, n)
-    assert.ok(few.cells.every((c) => c < n), `${n} colors`)
+    assert.ok(
+      few.cells.every((c) => c < n),
+      `${n} colors`,
+    )
     assert.equal(new Set(few.cells).size, n)
     assert.equal(new Set(few.threads).size, 4)
     assert.ok(few.imageColors.slice(n).every((c) => c === null))
@@ -195,12 +238,18 @@ function testCropCells() {
   const trimmed = cropCells(cells, 4, 3, { top: 1, left: 1, right: 1, bottom: 0 })
   assert.equal(trimmed.width, 2)
   assert.equal(trimmed.height, 2)
-  assert.deepEqual([...trimmed.cells], [2, 3, 3, 1].map((_, i) => cells[(1 + (i >> 1)) * 4 + 1 + (i % 2)]))
+  assert.deepEqual(
+    [...trimmed.cells],
+    [2, 3, 3, 1].map((_, i) => cells[(1 + (i >> 1)) * 4 + 1 + (i % 2)]),
+  )
   // negative adds empty margin
   const padded = cropCells(cells, 4, 3, { top: -1, left: -2, right: 0, bottom: 0 })
   assert.equal(padded.width, 6)
   assert.equal(padded.height, 4)
-  assert.ok(padded.cells.slice(0, 6).every((c) => c === 0), 'empty top row')
+  assert.ok(
+    padded.cells.slice(0, 6).every((c) => c === 0),
+    'empty top row',
+  )
   assert.deepEqual([...padded.cells.slice(6, 12)], [0, 0, ...cells.slice(0, 4)])
   // and back
   assert.deepEqual(cropCells(padded.cells, 6, 4, { top: 1, left: 2, right: 0, bottom: 0 }).cells, cells)
@@ -223,13 +272,35 @@ function testMoveSlot() {
 }
 
 function testSortByHue() {
-  const sorted = sortByHue(['#2a7f9e', '#fafafa', '#ff55ff', '#ff0000', '#111111', '#55ffff', '#808080', '#4ba322', '#cc0000'])
+  const sorted = sortByHue([
+    '#2a7f9e',
+    '#fafafa',
+    '#ff55ff',
+    '#ff0000',
+    '#111111',
+    '#55ffff',
+    '#808080',
+    '#4ba322',
+    '#cc0000',
+  ])
   assert.deepEqual(sorted.slice(0, 3), ['#111111', '#808080', '#fafafa'], 'grays first, dark to light')
   assert.deepEqual(sorted.slice(3), ['#cc0000', '#ff0000', '#4ba322', '#55ffff', '#2a7f9e', '#ff55ff'], 'then by hue')
   assert.deepEqual(sortByHue(['#123456', '#123456']), ['#123456'])
 }
 
-for (const t of [testRoundTrip, testLegacyPng, testResample, testIndexImage, testReduceColors, testYarnMatches, testPickThread, testDrawingTools, testCropCells, testMoveSlot, testSortByHue]) {
+for (const t of [
+  testRoundTrip,
+  testLegacyPng,
+  testResample,
+  testIndexImage,
+  testReduceColors,
+  testYarnMatches,
+  testPickThread,
+  testDrawingTools,
+  testCropCells,
+  testMoveSlot,
+  testSortByHue,
+]) {
   await t()
   console.log(`ok ${t.name}`)
 }

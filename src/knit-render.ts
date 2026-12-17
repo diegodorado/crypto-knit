@@ -30,7 +30,8 @@ export class KnitRenderer {
       gl.attachShader(this.program, shader)
     }
     gl.linkProgram(this.program)
-    if (!gl.getProgramParameter(this.program, gl.LINK_STATUS)) throw new Error(`Shader: ${gl.getProgramInfoLog(this.program)}`)
+    if (!gl.getProgramParameter(this.program, gl.LINK_STATUS))
+      throw new Error(`Shader: ${gl.getProgramInfoLog(this.program)}`)
     gl.useProgram(this.program)
     // two triangles over the whole canvas
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer())

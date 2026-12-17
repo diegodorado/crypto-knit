@@ -21,12 +21,7 @@ export interface Pattern {
  * double-bed jacquard pattern: each row becomes `ncolors` passes, highest color index first,
  * with the memo showing the 1-based color to feed.
  */
-export function expandColors(
-  width: number,
-  height: number,
-  indices: ArrayLike<number>,
-  ncolors: number,
-): Pattern {
+export function expandColors(width: number, height: number, indices: ArrayLike<number>, ncolors: number): Pattern {
   const order = Array.from({ length: ncolors }, (_, i) => ncolors - 1 - i)
   const stitches = new Uint8Array(width * height * ncolors)
   const memo: number[] = []

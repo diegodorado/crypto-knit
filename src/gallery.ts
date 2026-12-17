@@ -26,7 +26,13 @@ interface Row {
 
 /** One sprite by its position in the train split (fast, unlike search and filter). */
 async function fetchRow(offset: number): Promise<Row> {
-  const params = new URLSearchParams({ dataset: DATASET, config: 'default', split: 'train', offset: `${offset}`, length: '1' })
+  const params = new URLSearchParams({
+    dataset: DATASET,
+    config: 'default',
+    split: 'train',
+    offset: `${offset}`,
+    length: '1',
+  })
   const res = await fetch(`${ROWS}?${params}`)
   if (!res.ok) throw new Error(`Hugging Face: ${res.status}`)
   return (await res.json()).rows[0]

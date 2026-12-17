@@ -10,9 +10,19 @@
 import { SLOTS } from './pattern.ts'
 
 /** The image steps that can be turned off and reordered (they run after the view). */
-export type ImageStepId = 'background' | 'simplify' | 'brightness' | 'contrast' | 'saturation' | 'warmth' | 'sharpen' | 'outline'
+export type ImageStepId =
+  'background' | 'simplify' | 'brightness' | 'contrast' | 'saturation' | 'warmth' | 'sharpen' | 'outline'
 
-export const IMAGE_STEPS: ImageStepId[] = ['background', 'simplify', 'brightness', 'contrast', 'saturation', 'warmth', 'sharpen', 'outline']
+export const IMAGE_STEPS: ImageStepId[] = [
+  'background',
+  'simplify',
+  'brightness',
+  'contrast',
+  'saturation',
+  'warmth',
+  'sharpen',
+  'outline',
+]
 
 export interface PipelineSettings {
   /** The image steps in the order they run. */
@@ -87,14 +97,46 @@ export interface Knob {
 
 /** The image steps' labels and knobs, for the dialog. */
 export const IMAGE_STEP_INFO: Record<ImageStepId, { label: string; knob: Knob; hint: string }> = {
-  background: { label: 'Background', knob: { key: 'softness', min: 0, max: 1, step: 0.05 }, hint: 'Flat background behind the person · knob: edge softness' },
-  simplify: { label: 'Simplify', knob: { key: 'simplify', min: 0, max: 5, step: 1 }, hint: 'Smooth texture and noise, keep edges' },
-  brightness: { label: 'Brightness', knob: { key: 'brightness', min: -1, max: 1, step: 0.05 }, hint: 'Midtones darker or lighter' },
-  contrast: { label: 'Contrast', knob: { key: 'contrast', min: -1, max: 1, step: 0.05 }, hint: 'Pull the tones apart, or together' },
-  saturation: { label: 'Saturation', knob: { key: 'saturation', min: -1, max: 1, step: 0.05 }, hint: 'Less or more colorful' },
-  warmth: { label: 'Warmth', knob: { key: 'warmth', min: -1, max: 1, step: 0.05 }, hint: 'Cooler or warmer, for skin tones' },
-  sharpen: { label: 'Sharpen', knob: { key: 'sharpen', min: 0, max: 2, step: 0.05 }, hint: 'Crisper details at the scale of a stitch' },
-  outline: { label: 'Outline', knob: { key: 'outline', min: 0, max: 1, step: 0.05 }, hint: 'Darken edges into an outline' },
+  background: {
+    label: 'Background',
+    knob: { key: 'softness', min: 0, max: 1, step: 0.05 },
+    hint: 'Flat background behind the person · knob: edge softness',
+  },
+  simplify: {
+    label: 'Simplify',
+    knob: { key: 'simplify', min: 0, max: 5, step: 1 },
+    hint: 'Smooth texture and noise, keep edges',
+  },
+  brightness: {
+    label: 'Brightness',
+    knob: { key: 'brightness', min: -1, max: 1, step: 0.05 },
+    hint: 'Midtones darker or lighter',
+  },
+  contrast: {
+    label: 'Contrast',
+    knob: { key: 'contrast', min: -1, max: 1, step: 0.05 },
+    hint: 'Pull the tones apart, or together',
+  },
+  saturation: {
+    label: 'Saturation',
+    knob: { key: 'saturation', min: -1, max: 1, step: 0.05 },
+    hint: 'Less or more colorful',
+  },
+  warmth: {
+    label: 'Warmth',
+    knob: { key: 'warmth', min: -1, max: 1, step: 0.05 },
+    hint: 'Cooler or warmer, for skin tones',
+  },
+  sharpen: {
+    label: 'Sharpen',
+    knob: { key: 'sharpen', min: 0, max: 2, step: 0.05 },
+    hint: 'Crisper details at the scale of a stitch',
+  },
+  outline: {
+    label: 'Outline',
+    knob: { key: 'outline', min: 0, max: 1, step: 0.05 },
+    hint: 'Darken edges into an outline',
+  },
 }
 
 export const CLEANUP_KNOB: Knob = { key: 'cleanup', min: 1, max: 6, step: 1 }
@@ -144,7 +186,10 @@ export function viewTransform(view: View, rect: Rect, W: number, H: number): Aff
   return [a, b, c, d, W / 2 - (a * px + c * py), H / 2 - (b * px + d * py)]
 }
 
-export const applyAffine = ([a, b, c, d, e, f]: Affine, x: number, y: number) => ({ x: a * x + c * y + e, y: b * x + d * y + f })
+export const applyAffine = ([a, b, c, d, e, f]: Affine, x: number, y: number) => ({
+  x: a * x + c * y + e,
+  y: b * x + d * y + f,
+})
 
 /**
  * The view after dragging the frame by (dx, dy) frame pixels: the picture follows the pointer
@@ -216,7 +261,7 @@ export function resampleArea(
   H: number,
   box: Rect,
   ow: number,
-  oh: number
+  oh: number,
 ): Uint8ClampedArray {
   const xs = spans(box.x, box.w / ow, ow, W)
   const ys = spans(box.y, box.h / oh, oh, H)
@@ -245,7 +290,7 @@ export function resampleArea(
   return out
 }
 
-const clamp01 = (v: number) => (v < 0 ? 0 : Math.min(v , 1))
+const clamp01 = (v: number) => (v < 0 ? 0 : Math.min(v, 1))
 
 /** Mask alpha (0..1) through a ramp around 0.5, as wide as `softness`: 0 is a hard cut. */
 export function softenMask(alpha: Float32Array, softness: number): Float32Array {
@@ -286,7 +331,9 @@ const SIGMA_COLOR = 2 * 0.08 * 0.08
 /** Past this distance the weight is under 1e-5: counted as 0. */
 const COLOR_CUTOFF = SIGMA_COLOR * 11.5
 const COLOR_STEPS = 2048
-const COLOR_WEIGHT = Float32Array.from({ length: COLOR_STEPS + 1 }, (_, i) => Math.exp(-((i / COLOR_STEPS) * COLOR_CUTOFF) / SIGMA_COLOR))
+const COLOR_WEIGHT = Float32Array.from({ length: COLOR_STEPS + 1 }, (_, i) =>
+  Math.exp(-((i / COLOR_STEPS) * COLOR_CUTOFF) / SIGMA_COLOR),
+)
 /** 5x5 spatial weights by ring: the center, the 8 around it, the 16 outside. */
 const SPATIAL = [1, 0.6, 0.2]
 
@@ -322,11 +369,18 @@ function bilateral(ch: Float32Array[], w: number, h: number) {
         offsets = edge
         at = 0
       }
-      const cr = r[i], cg = g[i], cb = b[i]
-      let sr = 0, sg = 0, sb = 0, sw = 0
+      const cr = r[i],
+        cg = g[i],
+        cb = b[i]
+      let sr = 0,
+        sg = 0,
+        sb = 0,
+        sw = 0
       for (let k = 0; k < 25; k++) {
         const j = at + offsets[k]
-        const vr = r[j], vg = g[j], vb = b[j]
+        const vr = r[j],
+          vg = g[j],
+          vb = b[j]
         const d = (vr - cr) * (vr - cr) + (vg - cg) * (vg - cg) + (vb - cb) * (vb - cb)
         if (d >= COLOR_CUTOFF) continue
         const wt = spatial[k] * COLOR_WEIGHT[(d * toIndex) | 0]
@@ -348,7 +402,7 @@ function bilateral(ch: Float32Array[], w: number, h: number) {
 function curve(f: (v: number) => number, steps = 4096) {
   const table = Float32Array.from({ length: steps + 2 }, (_, i) => f(Math.min(1, i / steps)))
   return (v: number) => {
-    const t = (v <= 0 ? 0 : Math.min(v , 1)) * steps
+    const t = (v <= 0 ? 0 : Math.min(v, 1)) * steps
     const i = t | 0
     return table[i] + (table[i + 1] - table[i]) * (t - i)
   }
@@ -367,7 +421,9 @@ function oklabMap(ch: Float32Array[], n: number, f: (lab: Float64Array) => void)
   const [or, og, ob] = out
   const lab = new Float64Array(3)
   for (let i = 0; i < n; i++) {
-    const lr = srgbToLinear(ir[i]), lg = srgbToLinear(ig[i]), lb = srgbToLinear(ib[i])
+    const lr = srgbToLinear(ir[i]),
+      lg = srgbToLinear(ig[i]),
+      lb = srgbToLinear(ib[i])
     const l = Math.cbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb)
     const m = Math.cbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb)
     const s = Math.cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb)
@@ -419,7 +475,7 @@ export function processImage(
   s: PipelineSettings,
   mask: Float32Array | null = null,
   stopAfter?: ImageStepId,
-  cache: StepCache = newStepCache()
+  cache: StepCache = newStepCache(),
 ): Uint8ClampedArray {
   const n = w * h
   const person = isOn(s, 'background') && mask ? softenMask(mask, s.softness) : null
@@ -459,7 +515,8 @@ export function processImage(
     contrast: () => {
       if (!s.contrast) return
       // around the mean lightness of the person (or the whole image)
-      let sum = 0, count = 0
+      let sum = 0,
+        count = 0
       for (let i = 0; i < n; i++)
         if (!person || person[i] > 0.5) {
           sum += luma(ch[0][i], ch[1][i], ch[2][i])
@@ -472,27 +529,33 @@ export function processImage(
     saturation: () => {
       if (!s.saturation) return
       const k = 1 + s.saturation
-      ch = blend(oklabMap(ch, n, (lab) => {
-        lab[1] *= k
-        lab[2] *= k
-      }))
+      ch = blend(
+        oklabMap(ch, n, (lab) => {
+          lab[1] *= k
+          lab[2] *= k
+        }),
+      )
     },
     warmth: () => {
       if (!s.warmth) return
       const da = 0.012 * s.warmth
       const db = 0.045 * s.warmth
-      ch = blend(oklabMap(ch, n, (lab) => {
-        lab[1] += da
-        lab[2] += db
-      }))
+      ch = blend(
+        oklabMap(ch, n, (lab) => {
+          lab[1] += da
+          lab[2] += db
+        }),
+      )
     },
     sharpen: () => {
       if (!s.sharpen) return
       const r = Math.max(1, Math.round(scale / 2))
-      ch = blend(ch.map((c) => {
-        const blurred = boxBlur(c, w, h, r)
-        return c.map((v, i) => clamp01(v + s.sharpen * (v - blurred[i])))
-      }))
+      ch = blend(
+        ch.map((c) => {
+          const blurred = boxBlur(c, w, h, r)
+          return c.map((v, i) => clamp01(v + s.sharpen * (v - blurred[i])))
+        }),
+      )
     },
     outline: () => {
       if (!s.outline) return
@@ -503,8 +566,10 @@ export function processImage(
       for (let y = 1; y < h - 1; y++)
         for (let x = 1; x < w - 1; x++) {
           const i = y * w + x
-          const gx = soft[i - w + 1] + 2 * soft[i + 1] + soft[i + w + 1] - soft[i - w - 1] - 2 * soft[i - 1] - soft[i + w - 1]
-          const gy = soft[i + w - 1] + 2 * soft[i + w] + soft[i + w + 1] - soft[i - w - 1] - 2 * soft[i - w] - soft[i - w + 1]
+          const gx =
+            soft[i - w + 1] + 2 * soft[i + 1] + soft[i + w + 1] - soft[i - w - 1] - 2 * soft[i - 1] - soft[i + w - 1]
+          const gy =
+            soft[i + w - 1] + 2 * soft[i + w] + soft[i + w + 1] - soft[i - w - 1] - 2 * soft[i - w] - soft[i - w + 1]
           // a strong edge at stitch scale is about 0.3 here
           edge[i] = clamp01(Math.hypot(gx, gy) * (scale / 1.2))
         }

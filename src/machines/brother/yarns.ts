@@ -47,7 +47,12 @@ const fingerprint = (p: Pattern) => parseInt(patternKey(p).split('-')[1], 16)
  * The memory with the note written over its old one (the area cleared first), for the patterns
  * whose yarns are known. A copy; unchanged if the model carries none.
  */
-export function writeYarns(model: Model, data: Uint8Array, patterns: Numbered[], yarnsOf: (p: Pattern) => Yarns | undefined): Uint8Array {
+export function writeYarns(
+  model: Model,
+  data: Uint8Array,
+  patterns: Numbered[],
+  yarnsOf: (p: Pattern) => Yarns | undefined,
+): Uint8Array {
   const out = Uint8Array.from(data)
   if (!carriesYarns(model)) return out
   const bytes: number[] = [...MAGIC, 0]
@@ -100,7 +105,15 @@ export function readYarns(model: Model, data: Uint8Array, patterns: Numbered[]):
     entries.push({
       number: u16(i),
       key: u32(i + 2),
-      yarns: { colors, threads, aspect: u16(i + 7) / 1000, width: u16(i + 9), height: u16(i + 11), track: d[i + 13], tracks: d[i + 14] },
+      yarns: {
+        colors,
+        threads,
+        aspect: u16(i + 7) / 1000,
+        width: u16(i + 9),
+        height: u16(i + 11),
+        track: d[i + 13],
+        tracks: d[i + 14],
+      },
     })
     i += ENTRY_FIXED + 3 * colors
   }

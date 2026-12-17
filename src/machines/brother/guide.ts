@@ -74,7 +74,6 @@ const knit930 = (colors: number): KnitGuide =>
         notes: ['The ribber is set up and cast on as you usually do for double bed jacquard.'],
       }
 
-
 export const GUIDES: Record<Model, ModelGuide> = {
   'KH-930': {
     socket: 'on the back of the machine, toward the right',
@@ -130,8 +129,7 @@ export const GUIDES: Record<Model, ModelGuide> = {
     save: null,
     saveText: 'Run "save to floppy" as your Instruction Book shows.',
     loadText: 'Load page 1, pattern 901, from floppy disc (Instruction Book p. 93).',
-    loadNote:
-      'Patterns already in the machine stay; if there is no room, delete one first (Instruction Book p. 36).',
+    loadNote: 'Patterns already in the machine stay; if there is no room, delete one first (Instruction Book p. 36).',
     loadTime: 'a few seconds to a minute, by pattern size',
     select: { text: 'The pattern shows on the CB-1. Enter your settings (see the Instruction Book) and knit.' },
     doubleLength: 'Set the DOUBLE LENGTH variation (Instruction Book p. 27).',

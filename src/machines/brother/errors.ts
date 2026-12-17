@@ -70,7 +70,8 @@ export const PLAIN_E =
 export function discErrorsHtml(): string {
   const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
   const rows = DISC_ERRORS.map(
-    (e) => `<li><kbd>E</kbd><kbd>${e.code}</kbd><div><p>${esc(e.manual)}</p><p class="todo">${esc(e.todo)}</p></div></li>`,
+    (e) =>
+      `<li><kbd>E</kbd><kbd>${e.code}</kbd><div><p>${esc(e.manual)}</p><p class="todo">${esc(e.todo)}</p></div></li>`,
   ).join('')
   return `<details class="discErrors"><summary>Got an error on the machine?</summary>
     <p class="note">The machine shows an error number in the memo display (user guide pp. 164-165). To stop, turn the machine off.</p>

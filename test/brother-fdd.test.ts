@@ -37,7 +37,12 @@ function setup(model: Model) {
 const OK = '00000000'
 const ERR = '30000000'
 
-async function readTrack(model: Model, selectCmds: () => Promise<void>, km: ReturnType<typeof setup>['km'], track: number) {
+async function readTrack(
+  model: Model,
+  selectCmds: () => Promise<void>,
+  km: ReturnType<typeof setup>['km'],
+  track: number,
+) {
   await selectCmds()
   const out: number[] = []
   const first = (track - 1) * sectorsPerTrack(model)
@@ -52,7 +57,11 @@ async function readTrack(model: Model, selectCmds: () => Promise<void>, km: Retu
 
 async function testKH930() {
   const { fdd, km, link } = setup('KH-930')
-  const pattern = { width: 24, height: 1200, stitches: Uint8Array.from({ length: 24 * 1200 }, (_, i) => (i * 7) % 3 === 0 ? 1 : 0) }
+  const pattern = {
+    width: 24,
+    height: 1200,
+    stitches: Uint8Array.from({ length: 24 * 1200 }, (_, i) => ((i * 7) % 3 === 0 ? 1 : 0)),
+  }
   const tracks = buildTracks('KH-930', pattern)
   assert.ok(tracks.length > 1, 'expected multiple 2KB tracks')
   fdd.load(tracks)
@@ -105,7 +114,10 @@ async function testWrongModel() {
   fdd.load(buildTracks('KH-930', { width: 8, height: 8, stitches: new Uint8Array(64) }))
   assert.equal(str((await km('A00\r'))[0]), OK)
   await sleep(150)
-  assert.ok(logs.some((l) => l.includes('Wrong model')), logs.join('\n'))
+  assert.ok(
+    logs.some((l) => l.includes('Wrong model')),
+    logs.join('\n'),
+  )
   assert.equal(fdd.tracks.length, 0)
   fdd.stop()
   link.close()

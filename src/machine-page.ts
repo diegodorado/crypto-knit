@@ -103,7 +103,14 @@ export function createMachinePage(o: MachinePageOptions) {
     // the editor has 4 slots: the pattern's yarns, then defaults it doesn't use
     const threads = [...pic.threads, ...DEFAULT_THREADS.filter((t) => !pic.threads.includes(t))].slice(0, SLOTS)
     o.openInEditor(
-      { width: p.width, height: pic.height, cells: Uint8Array.from(pic.cells), threads, colors: pic.colors, aspect: pic.aspect },
+      {
+        width: p.width,
+        height: pic.height,
+        cells: Uint8Array.from(pic.cells),
+        threads,
+        colors: pic.colors,
+        aspect: pic.aspect,
+      },
       `pattern ${p.number} from the ${b.model} memory`,
       p.number,
       stay,
@@ -248,7 +255,9 @@ export function createMachinePage(o: MachinePageOptions) {
     }
     const trouble = brother
       ? `${discErrorsHtml()}<p class="note">Unplug the cable from the machine only with the machine off.</p>${
-          m.connected && s.lastCommand ? `<p class="note trace">Last from the machine: <code>${esc(s.lastCommand)}</code></p>` : ''
+          m.connected && s.lastCommand
+            ? `<p class="note trace">Last from the machine: <code>${esc(s.lastCommand)}</code></p>`
+            : ''
         }`
       : ''
     return `<section class="pageSection">
@@ -363,7 +372,9 @@ export function createMachinePage(o: MachinePageOptions) {
     const size = `${kp.width} × ${kp.height}, ${plural(kp.colors, 'color')}, ${kb(needed)}`
     // on the canvas: its card says so
     if (n !== null && r?.patterns.some((p) => p.number === n)) {
-      return s.syncError ? `<p class="warn">The canvas's last change doesn't fit, so ${n} keeps the one before: ${esc(s.syncError)}</p>` : ''
+      return s.syncError
+        ? `<p class="warn">The canvas's last change doesn't fit, so ${n} keeps the one before: ${esc(s.syncError)}</p>`
+        : ''
     }
     const free = freeBytes(m.model, working(m)?.data ?? emptyMemory(m.model))
     const fits = needed <= free && pattern.height <= 999
@@ -441,13 +452,17 @@ export function createMachinePage(o: MachinePageOptions) {
       {
         done: s.talking || first,
         html: `${kg ? `<p class="before">Before, at the machine: ${kg.before.map(esc).join(' ')}</p>` : ''}<p>On the machine, type ${loadKeys(1)}</p>${g.loadNote ? `<p class="note">${esc(g.loadNote)}</p>` : ''}${
-          !s.talking && !first && s.quiet ? `<p class="warn">Nothing from the machine yet. Check that it is on, the cable is in all the way, and type the command again.</p>` : ''
+          !s.talking && !first && s.quiet
+            ? `<p class="warn">Nothing from the machine yet. Check that it is on, the cable is in all the way, and type the command again.</p>`
+            : ''
         }`,
       },
       {
         done: first,
         html: `<p>Wait while it loads (${esc(g.loadTime)}): it beeps, READY lights and the display shows 1.</p>${
-          l.total && l.track === 1 && !first ? `${progressBar(l.sent, l.total)}<span class="ok">${l.sent} of ${l.total} sectors</span>` : ''
+          l.total && l.track === 1 && !first
+            ? `${progressBar(l.sent, l.total)}<span class="ok">${l.sent} of ${l.total} sectors</span>`
+            : ''
         }${first ? `<span class="ok">Loaded</span>` : ''}`,
       },
       {
@@ -564,7 +579,14 @@ export function createMachinePage(o: MachinePageOptions) {
           s.load = null
           break
         case 'discard': {
-          if (!(await ask({ title: 'Discard the changes?', text: 'The memory goes back to what the machine has, and so does the canvas.', ok: 'Discard' }))) break
+          if (
+            !(await ask({
+              title: 'Discard the changes?',
+              text: 'The memory goes back to what the machine has, and so does the canvas.',
+              ok: 'Discard',
+            }))
+          )
+            break
           // the canvas's latest strokes go into the draft first, so none lands after the discard
           o.flush()
           b!.library.clearDraft()
@@ -582,7 +604,14 @@ export function createMachinePage(o: MachinePageOptions) {
           break
         }
         case 'delete':
-          if (!(await ask({ title: `Delete pattern ${number}?`, text: 'It leaves the machine on the next load.', ok: 'Delete' }))) break
+          if (
+            !(await ask({
+              title: `Delete pattern ${number}?`,
+              text: 'It leaves the machine on the next load.',
+              ok: 'Delete',
+            }))
+          )
+            break
           saveDraft(b!, deletePattern(b!.model, w!.data, number).data)
           // the canvas always shows a pattern of the memory: the first, if its own is gone
           if (o.editing() === number) showFirst(b!)
@@ -596,15 +625,22 @@ export function createMachinePage(o: MachinePageOptions) {
         }
         case 'downloadMachine': {
           const known = b!.library.memory()
-          if (known) download(`${b!.model.toLowerCase()}-memory-${stamp(known.at)}.dat`, known.data, 'application/octet-stream')
+          if (known)
+            download(`${b!.model.toLowerCase()}-memory-${stamp(known.at)}.dat`, known.data, 'application/octet-stream')
           break
         }
         case 'downloadSend':
-          if (w) download(`${b!.model.toLowerCase()}-memory-${w.draft ? 'draft-' : ''}${stamp(w.at)}.dat`, w.data, 'application/octet-stream')
+          if (w)
+            download(
+              `${b!.model.toLowerCase()}-memory-${w.draft ? 'draft-' : ''}${stamp(w.at)}.dat`,
+              w.data,
+              'application/octet-stream',
+            )
           break
       }
     } catch (e) {
-      if (!(e instanceof DOMException && e.name === 'NotFoundError')) s.error = e instanceof Error ? e.message : String(e)
+      if (!(e instanceof DOMException && e.name === 'NotFoundError'))
+        s.error = e instanceof Error ? e.message : String(e)
     } finally {
       s.busy = false
       o.changed()
@@ -622,9 +658,13 @@ export function createMachinePage(o: MachinePageOptions) {
     if (btn && !btn.disabled) act(btn.dataset.act!, btn)
   })
   // toggle doesn't bubble: listen on the way down
-  body.addEventListener('toggle', (e) => {
-    if ((e.target as HTMLElement).matches('details.discErrors')) errorsOpen = (e.target as HTMLDetailsElement).open
-  }, true)
+  body.addEventListener(
+    'toggle',
+    (e) => {
+      if ((e.target as HTMLElement).matches('details.discErrors')) errorsOpen = (e.target as HTMLDetailsElement).open
+    },
+    true,
+  )
   closeBtn.addEventListener('click', () => close())
 
   const open = (m: Machine) => {
@@ -647,5 +687,14 @@ export function createMachinePage(o: MachinePageOptions) {
     if (m === machine) refresh()
   }
 
-  return { open, close, refresh, synced, showFirst, get isOpen() { return !o.modal.hidden } }
+  return {
+    open,
+    close,
+    refresh,
+    synced,
+    showFirst,
+    get isOpen() {
+      return !o.modal.hidden
+    },
+  }
 }

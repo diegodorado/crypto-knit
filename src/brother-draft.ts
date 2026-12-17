@@ -117,7 +117,11 @@ export function syncToDraft(m: Brother, kp: KnitPattern, number: number | null):
  * Get the memory ready to load with the canvas in it: the draft (or the known memory) with the
  * canvas synced, the first pattern selected. Returns the image, or an error if the canvas doesn't fit.
  */
-export function memoryToSend(m: Brother, kp: KnitPattern, number: number | null): { data: Uint8Array; number: number } | { error: string } {
+export function memoryToSend(
+  m: Brother,
+  kp: KnitPattern,
+  number: number | null,
+): { data: Uint8Array; number: number } | { error: string } {
   const r = syncToDraft(m, kp, number)
   if (r.error || r.number === null) return { error: r.error ?? 'Not in memory' }
   const data = saveDraft(m, working(m)!.data)

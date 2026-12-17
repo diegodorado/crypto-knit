@@ -6,7 +6,10 @@ import { keepAround, portraitPalette } from '../src/portrait.ts'
 function testKeepAround() {
   const keep = keepAround([{ x: 0.3, y: 0.5 }], 5, 3, 0)
   assert.deepEqual([...keep], [0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0])
-  assert.equal(keepAround([{ x: 0.5, y: 0.5 }], 5, 5, 1).reduce((a, b) => a + b), 9)
+  assert.equal(
+    keepAround([{ x: 0.5, y: 0.5 }], 5, 5, 1).reduce((a, b) => a + b),
+    9,
+  )
 }
 
 function testPortraitPalette() {
@@ -20,14 +23,19 @@ function testPortraitPalette() {
   }
   for (let i = 0; i < n; i++) {
     if (i < 40) put(i, [255, 255, 255], 0)
-    else if (i < 140) put(i, [224, 172, 140], 2) // skin, in the face
-    else if (i < 190) put(i, [120, 70, 40], 1) // hair
+    else if (i < 140)
+      put(i, [224, 172, 140], 2) // skin, in the face
+    else if (i < 190)
+      put(i, [120, 70, 40], 1) // hair
     else put(i, [20, 15, 15], 2) // eyes
   }
   const colors = portraitPalette(rgba, weight, rgbToOklab(255, 255, 255))
   assert.equal(colors.length, 4)
   assert.ok(colors[0]!.L > 0.99, 'slot 0 is the background')
-  const Ls = colors.slice(1).map((c) => c!.L).sort()
+  const Ls = colors
+    .slice(1)
+    .map((c) => c!.L)
+    .sort()
   assert.ok(Ls[0] < 0.25, `the eyes keep a dark color of their own: ${Ls}`)
   assert.ok(Ls[2] > 0.7, `skin: ${Ls}`)
   // 3 colors: background and two; 2 colors: background and the dark one

@@ -38,8 +38,7 @@ import {
   selectedNumber,
 } from '../src/machines/brother/compose.ts'
 
-const dump = (n: number) =>
-  new Uint8Array(readFileSync(new URL(`fixtures/kh930/file-0${n}.dat`, import.meta.url)))
+const dump = (n: number) => new Uint8Array(readFileSync(new URL(`fixtures/kh930/file-0${n}.dat`, import.meta.url)))
 const realTrack = (n: number) => new Track('KH-930', dump(n))
 
 /** Deterministic noise. */
@@ -70,7 +69,10 @@ const picture = (w: number, h: number, colors: number): KnitPattern => {
 
 /** Our Track reads the KH-930's own memory: pattern table, pointers, a deleted entry. */
 function testReadsRealDumps() {
-  const summary = (n: number) => realTrack(n).entries().map((e) => `${e.number}:${e.stitches}x${e.rows}@${e.offset}`)
+  const summary = (n: number) =>
+    realTrack(n)
+      .entries()
+      .map((e) => `${e.number}:${e.stitches}x${e.rows}@${e.offset}`)
   assert.deepEqual(summary(1), [])
   assert.equal(realTrack(1).availableOffset(), 288)
   assert.deepEqual(summary(2), ['901:10x10@288'])
@@ -98,7 +100,8 @@ function testWritesLikeTheMachine() {
     for (const p of readTrack(real)) {
       assert.equal(ours.addPattern(encodeRows(p, 0, p.height), p.height, p.width), p.number)
     }
-    const region = (t: Track, from: number, to: number) => t.data.slice(from < 0 ? t.size + from : from, to <= 0 ? t.size + to : to)
+    const region = (t: Track, from: number, to: number) =>
+      t.data.slice(from < 0 ? t.size + from : from, to <= 0 ? t.size + to : to)
     // table: 7 bytes per entry plus the empty last entry
     const tableEnd = 7 * (real.entries().length + 1)
     assert.deepEqual(region(ours, 0, tableEnd), region(real, 0, tableEnd), `file-0${n}: pattern table`)
@@ -173,7 +176,11 @@ function testConklinAgrees() {
   }
   for (const n of [2, 3, 4, 6]) check(realTrack(n), `file-0${n}`)
   for (const model of MODELS) {
-    for (const [w, h, colors] of [[13, 7, 2], [24, 9, 3], [200, 5, 4]]) {
+    for (const [w, h, colors] of [
+      [13, 7, 2],
+      [24, 9, 3],
+      [200, 5, 4],
+    ]) {
       buildTracks(model, fromSlots(w, h, picture(w, h, colors).indexes, colors)).forEach((t, i) =>
         check(t, `${model} ${w}x${h}x${colors} track ${i + 1}`),
       )
@@ -239,7 +246,10 @@ function testTracksRoundTrip() {
         assert.ok(t.freeBytes() >= 0, 'fits')
         assert.equal(t.entries()[0].number, 901)
         // every sector number of the track fits the two digits of an R command
-        assert.ok(i * sectorsPerTrack(model) + sectorsPerTrack(model) - 1 <= 99, `${model} track ${i + 1}: sector over 99`)
+        assert.ok(
+          i * sectorsPerTrack(model) + sectorsPerTrack(model) - 1 <= 99,
+          `${model} track ${i + 1}: sector over 99`,
+        )
       }
     }
   }
@@ -311,7 +321,11 @@ async function testEndToEnd() {
       const back = joinTracks(received)
       assert.deepEqual(toSlots(back, kp.colors), kp.indexes, label)
       assert.equal(back.doubleLength, kp.colors > 2, `${label} DOUBLE LENGTH`)
-      assert.deepEqual(loaded, tracks.map((_, i) => i + 1), `${label}: every track reported loaded`)
+      assert.deepEqual(
+        loaded,
+        tracks.map((_, i) => i + 1),
+        `${label}: every track reported loaded`,
+      )
     }),
   )
 }
@@ -378,7 +392,14 @@ function testInspectRealDumps() {
     for (const p of r.patterns) assert.deepEqual(p.problems, [], `file-0${n} pattern ${p.number}`)
   }
   const r = inspectMemory('KH-930', dump(6))
-  assert.deepEqual(r.patterns.map((p) => [p.number, p.width, p.height]), [[901, 10, 10], [903, 16, 16], [902, 20, 20]])
+  assert.deepEqual(
+    r.patterns.map((p) => [p.number, p.width, p.height]),
+    [
+      [901, 10, 10],
+      [903, 16, 16],
+      [902, 20, 20],
+    ],
+  )
   assert.deepEqual(r.selected, { selector: '1', pattern: '902' })
   assert.equal(inspectMemory('KH-930', dump(1)).patterns.length, 0)
 }
@@ -400,9 +421,15 @@ function testInspectFindsProblems() {
     return [...r.problems, ...r.patterns.flatMap((p) => p.problems)].join('; ')
   }
   // end-of-table pointer off by one
-  assert.match(broken((d) => (d[d.length - 239] += 1)), /not a whole table/)
+  assert.match(
+    broken((d) => (d[d.length - 239] += 1)),
+    /not a whole table/,
+  )
   // free pointer below the pattern's end
-  assert.match(broken((d) => (d[d.length - 255] -= 50)), /past the free-memory pointer/)
+  assert.match(
+    broken((d) => (d[d.length - 255] -= 50)),
+    /past the free-memory pointer/,
+  )
   // a row's padding bit set (40 stitches: no row padding; set the first bit of the leading pad)
   const e = t.entries()[0]
   const narrow = buildTracks('KH-940', fromSlots(13, 5, picture(13, 5, 2).indexes, 2))[0]
@@ -412,7 +439,10 @@ function testInspectFindsProblems() {
   assert.match(inspectMemory('KH-940', d).patterns[0].warnings.join(), /padding bits/)
   assert.deepEqual(inspectMemory('KH-940', d).patterns[0].problems, [])
   // not BCD in the table
-  assert.match(broken((d) => (d[4] = 0xab)), /not BCD/)
+  assert.match(
+    broken((d) => (d[4] = 0xab)),
+    /not BCD/,
+  )
   assert.ok(e.offset > 0)
   // wrong size
   assert.match(inspectMemory('KH-940', t.data.slice(0, 2048)).problems.join(), /32768/)
@@ -461,7 +491,13 @@ function testLibraryMeta() {
   const lib = new MachineLibrary('KH-940', memoryStorage())
   const kp = picture(40, 30, 3)
   const tracks = buildTracks('KH-940', fromSlots(40, 30, kp.indexes, 3))
-  lib.rememberSent(tracks, { threads: ['#111111', '#ff0000', '#00ff00', '#0000ff'], colors: 3, aspect: 1.25, width: 40, height: 30 })
+  lib.rememberSent(tracks, {
+    threads: ['#111111', '#ff0000', '#00ff00', '#0000ff'],
+    colors: 3,
+    aspect: 1.25,
+    width: 40,
+    height: 30,
+  })
   const back = inspectMemory('KH-940', tracks[0].data).patterns[0]
   const meta = lib.metaFor(back)!
   assert.deepEqual(meta.threads, ['#111111', '#ff0000', '#00ff00'])
@@ -535,7 +571,8 @@ function testComposeRealDumps() {
 
 /** Add, replace, delete and select on one memory; numbers stay, gaps are reused. */
 function testComposeEdits() {
-  const pat = (w: number, h: number, _seed: number, colors = 2) => fromSlots(w, h, picture(w, h, colors).indexes, colors)
+  const pat = (w: number, h: number, _seed: number, colors = 2) =>
+    fromSlots(w, h, picture(w, h, colors).indexes, colors)
   let mem = emptyMemory('KH-940')
   const a = pat(24, 10, 1)
   const b = pat(40, 30, 2, 3)
@@ -553,7 +590,10 @@ function testComposeEdits() {
   mem = deletePattern('KH-940', mem, 902).data
   let i = inspectMemory('KH-940', mem)
   assert.deepEqual(i.problems, [])
-  assert.deepEqual(i.patterns.map((p) => p.number), [901, 903])
+  assert.deepEqual(
+    i.patterns.map((p) => p.number),
+    [901, 903],
+  )
   // the gap is reused by the next one
   r = addPattern('KH-940', mem, b)
   assert.equal(r.number, 902)
@@ -565,9 +605,17 @@ function testComposeEdits() {
   assert.equal(selectedNumber('KH-940', mem), 903)
   assert.ok(!i.variations.includes('DOUBLE LENGTH'))
   const by = new Map(i.patterns.map((p) => [p.number, p]))
-  for (const [n, want] of [[901, c], [902, b], [903, c]] as const) {
+  for (const [n, want] of [
+    [901, c],
+    [902, b],
+    [903, c],
+  ] as const) {
     const got = by.get(n)!
-    assert.deepEqual([got.width, got.height, Array.from(got.stitches)], [want.width, want.height, Array.from(want.stitches)], `${n}`)
+    assert.deepEqual(
+      [got.width, got.height, Array.from(got.stitches)],
+      [want.width, want.height, Array.from(want.stitches)],
+      `${n}`,
+    )
     assert.deepEqual(got.memo, want.memo ?? new Array(want.height).fill(0), `${n} memo`)
   }
   assert.throws(() => deletePattern('KH-940', mem, 950), /No pattern 950/)
@@ -582,7 +630,11 @@ async function testBrotherLoadMemory() {
   const { port, km, close } = fakePort('KH-940')
   await brother.connect(port)
   let mem = emptyMemory('KH-940')
-  for (const [w, h, colors] of [[20, 12, 2], [36, 16, 3], [60, 40, 2]]) {
+  for (const [w, h, colors] of [
+    [20, 12, 2],
+    [36, 16, 3],
+    [60, 40, 2],
+  ]) {
     mem = addPattern('KH-940', mem, fromSlots(w, h, picture(w, h, colors).indexes, colors)).track.data
   }
   brother.library.saveDraft(mem)
@@ -604,7 +656,14 @@ async function testBrotherLoadMemory() {
   await brother.disconnect()
   close()
   const back = inspectMemory('KH-940', brother.library.memory()!.data)
-  assert.deepEqual(back.patterns.map((p) => [p.number, p.width]), [[901, 20], [902, 36], [903, 60]])
+  assert.deepEqual(
+    back.patterns.map((p) => [p.number, p.width]),
+    [
+      [901, 20],
+      [902, 36],
+      [903, 60],
+    ],
+  )
 }
 
 /** The yarns travel in the memory: noted on every draft, read back on a pull by another browser. */
@@ -692,7 +751,10 @@ async function testCanvasDraft() {
   const b = { ...picture(40, 16, 3), threads: ['#ff0000', '#00ff00', '#0000ff'], aspect: 1 }
   assert.deepEqual(syncToDraft(brother, b, null), { number: 902 })
   let ps = inspectMemory('KH-940', working(brother)!.data).patterns
-  assert.deepEqual(ps.map((p) => p.number), [901, 902])
+  assert.deepEqual(
+    ps.map((p) => p.number),
+    [901, 902],
+  )
   assert.deepEqual(brother.library.metaFor(ps[1])?.threads, b.threads)
   assert.equal(findInMemory(brother, a2), 901)
   assert.equal(findInMemory(brother, a), null)
@@ -724,7 +786,10 @@ async function testCanvasDraft() {
   close()
   assert.equal(brother.library.draft(), null)
   ps = inspectMemory('KH-940', working(brother)!.data).patterns
-  assert.deepEqual(ps.map((p) => p.number), [901, 902, 903])
+  assert.deepEqual(
+    ps.map((p) => p.number),
+    [901, 902, 903],
+  )
   assert.equal(findInMemory(brother, a2), 901)
 }
 

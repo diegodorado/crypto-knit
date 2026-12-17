@@ -17,16 +17,7 @@ export const validColors = (n: number) => Number.isInteger(n) && n >= MIN_COLORS
 export const NO_COLOR = 0
 
 /** Starting yarn catalog, so the app works before the user adds their own yarns. */
-export const DEFAULT_CATALOG = [
-  '#111111',
-  '#55ffff',
-  '#ff55ff',
-  '#fafafa',
-  '#ff0000',
-  '#38ee88',
-  '#4ba322',
-  '#bc898b',
-]
+export const DEFAULT_CATALOG = ['#111111', '#55ffff', '#ff55ff', '#fafafa', '#ff0000', '#38ee88', '#4ba322', '#bc898b']
 
 export const DEFAULT_THREADS = DEFAULT_CATALOG.slice(0, 4)
 
@@ -137,7 +128,15 @@ export function brushRect(x: number, y: number, size: number, width: number, hei
 }
 
 /** Paint a size x size square centered on (x, y). */
-export function stamp(cells: Uint8Array, width: number, height: number, x: number, y: number, size: number, slot: number) {
+export function stamp(
+  cells: Uint8Array,
+  width: number,
+  height: number,
+  x: number,
+  y: number,
+  size: number,
+  slot: number,
+) {
   const r = brushRect(x, y, size, width, height)
   let changed = false
   for (let j = r.y; j < r.y + r.h; j++)
@@ -153,8 +152,15 @@ export function stamp(cells: Uint8Array, width: number, height: number, x: numbe
 
 /** Stamp along the straight line from (x0, y0) to (x1, y1), so fast strokes have no gaps. */
 export function strokeLine(
-  cells: Uint8Array, width: number, height: number,
-  x0: number, y0: number, x1: number, y1: number, size: number, slot: number
+  cells: Uint8Array,
+  width: number,
+  height: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  size: number,
+  slot: number,
 ) {
   const steps = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0))
   let changed = false
@@ -274,21 +280,28 @@ const transform = async (data: Uint8Array, stream: CompressionStream | Decompres
   new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(stream)).arrayBuffer())
 
 const toBase64Url = (bytes: Uint8Array) =>
-  btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+  btoa(String.fromCharCode(...bytes))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '')
 
-const fromBase64 = (s: string) =>
-  Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))
+const fromBase64 = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))
 
 export async function encodeState({ width, height, aspect, cells, threads, colors }: PatternState): Promise<string> {
   const data = await transform(pack(cells), new CompressionStream('deflate-raw'))
   // aspect as a plain short number: 1.5, 1.25 (no dots inside parts but this one, which the regex expects)
   const a = `${Math.round(aspect * 100) / 100}`.replace('.', ',')
-  return `${threads.slice(0, colors).map((t) => t.slice(1)).join('-')}.${width}x${height}@${a}.${toBase64Url(data)}`
+  return `${threads
+    .slice(0, colors)
+    .map((t) => t.slice(1))
+    .join('-')}.${width}x${height}@${a}.${toBase64Url(data)}`
 }
 
 const parseThreads = (s: string) => {
   // older links: one digit per slot, an index into the default catalog
-  const threads = /^\d{4}$/.test(s) ? [...s].map((d) => DEFAULT_CATALOG[Number(d)]) : s.split('-').map((c) => normalizeColor(c))
+  const threads = /^\d{4}$/.test(s)
+    ? [...s].map((d) => DEFAULT_CATALOG[Number(d)])
+    : s.split('-').map((c) => normalizeColor(c))
   if (!validColors(threads.length) || threads.some((t) => !t) || new Set(threads).size !== threads.length)
     throw new Error('bad yarn colors')
   return threads as string[]
@@ -362,7 +375,7 @@ const ALPHA_CUTOFF = 128
 export function cellsFromImage(
   rgba: Uint8ClampedArray | Uint8Array,
   imageColors: ImageColors,
-  foreground?: Uint8Array
+  foreground?: Uint8Array,
 ): Uint8Array {
   const cells = new Uint8Array(rgba.length / 4)
   const slots = imageColors.flatMap((c, slot) => (c ? [{ c, slot }] : []))
@@ -390,7 +403,13 @@ export function cellsFromImage(
 }
 
 const toHex = (r: number, g: number, b: number) =>
-  `#${[r, g, b].map((v) => Math.round(Math.min(255, Math.max(0, v))).toString(16).padStart(2, '0')).join('')}`
+  `#${[r, g, b]
+    .map((v) =>
+      Math.round(Math.min(255, Math.max(0, v)))
+        .toString(16)
+        .padStart(2, '0'),
+    )
+    .join('')}`
 
 /** sRGB hex from OKLab (the inverse of rgbToOklab), clamped to the sRGB gamut. */
 export const oklabToHex = (lab: Oklab) => toHex(...oklabToRgb(lab))
@@ -454,7 +473,7 @@ export function indexImage(
   width: number,
   height: number,
   catalog: string[] = DEFAULT_CATALOG,
-  colors = SLOTS
+  colors = SLOTS,
 ): PatternState & { imageColors: ImageColors } {
   const n = width * height
   const cells = new Uint8Array(n)
@@ -474,7 +493,10 @@ export function indexImage(
   // order the quantized colors by use, most used first
   const uses = new Array(q.plte.length).fill(0)
   q.inds.forEach((ind) => uses[ind]++)
-  const order = uses.map((_, i) => i).filter((i) => uses[i] > 0).sort((a, b) => uses[b] - uses[a])
+  const order = uses
+    .map((_, i) => i)
+    .filter((i) => uses[i] > 0)
+    .sort((a, b) => uses[b] - uses[a])
   const first = hasTransparent ? 1 : 0
   const imageColors: ImageColors = new Array(SLOTS).fill(null)
   order.forEach((ind, k) => {

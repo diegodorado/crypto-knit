@@ -29,7 +29,8 @@ export class KnittingMachineSim {
 
   private async reply(n: number): Promise<Uint8Array> {
     const b = await this.rx.read(n, REPLY_MS)
-    if (b.length !== n) throw new Error(`KM expected ${n} bytes, got ${b.length}; ${this.transcript.slice(-6).join(' | ')}`)
+    if (b.length !== n)
+      throw new Error(`KM expected ${n} bytes, got ${b.length}; ${this.transcript.slice(-6).join(' | ')}`)
     return b
   }
 
@@ -109,8 +110,12 @@ export function wire(model: Model) {
   const kmRx = new BufferedLink(async () => {})
   const fddLink = new BufferedLink(async (b) => kmRx.push(b))
   const km = new KnittingMachineSim(model, (b) => fddLink.push(b), kmRx)
-  return { km, fddLink, close: () => {
+  return {
+    km,
+    fddLink,
+    close: () => {
       fddLink.close()
       kmRx.close()
-    } }
+    },
+  }
 }

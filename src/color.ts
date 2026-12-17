@@ -11,7 +11,13 @@ export function hsvToHex({ h, s, v }: Hsv): string {
     const k = (n + h / 60) % 6
     return v - v * s * Math.max(0, Math.min(k, 4 - k, 1))
   }
-  return `#${[f(5), f(3), f(1)].map((c) => Math.round(c * 255).toString(16).padStart(2, '0')).join('')}`
+  return `#${[f(5), f(3), f(1)]
+    .map((c) =>
+      Math.round(c * 255)
+        .toString(16)
+        .padStart(2, '0'),
+    )
+    .join('')}`
 }
 
 export function hexToHsv(hex: string): Hsv {

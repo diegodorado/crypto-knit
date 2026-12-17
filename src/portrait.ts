@@ -30,7 +30,7 @@ export function portraitPalette(
   weight: Float32Array,
   background: Oklab,
   colors = SLOTS,
-  iterations = 12
+  iterations = 12,
 ): ImageColors {
   const pad = (list: (Oklab | null)[]) => [...list, ...new Array(SLOTS - list.length).fill(null)]
   const pts: { c: Oklab; w: number }[] = []
@@ -41,7 +41,10 @@ export function portraitPalette(
 
   const byL = [...pts].sort((p, q) => p.c.L - q.c.L)
   const meanOf = (list: typeof pts) => {
-    let L = 0, a = 0, b = 0, sw = 0
+    let L = 0,
+      a = 0,
+      b = 0,
+      sw = 0
     for (const p of list) {
       L += p.c.L * p.w
       a += p.c.a * p.w

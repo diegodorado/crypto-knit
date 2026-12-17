@@ -50,7 +50,8 @@ export function rebuild(model: Model, base: Uint8Array, patterns: MemoryPattern[
 }
 
 /** Bytes a pattern needs in memory: its data and one more table entry (or, where the memory keeps yarns, its yarn note, the table having its own room). */
-export const bytesNeeded = (p: Pattern, model?: Model) => patternBytes(p.height, p.width) + (model && carriesYarns(model) ? YARN_ENTRY_MAX : 7)
+export const bytesNeeded = (p: Pattern, model?: Model) =>
+  patternBytes(p.height, p.width) + (model && carriesYarns(model) ? YARN_ENTRY_MAX : 7)
 
 /** Free bytes in a memory image, for patterns added here: past the table and the yarn note's place. */
 export function freeBytes(model: Model, data: Uint8Array): number {
@@ -74,13 +75,21 @@ export function addPattern(model: Model, base: Uint8Array, p: Pattern): { track:
 export function replacePattern(model: Model, base: Uint8Array, number: number, p: Pattern): Track {
   const patterns = patternsIn(model, base)
   if (!patterns.some((q) => q.number === number)) throw new Error(`No pattern ${number}`)
-  return rebuild(model, base, patterns.map((q) => (q.number === number ? { ...p, number } : q)))
+  return rebuild(
+    model,
+    base,
+    patterns.map((q) => (q.number === number ? { ...p, number } : q)),
+  )
 }
 
 export function deletePattern(model: Model, base: Uint8Array, number: number): Track {
   const patterns = patternsIn(model, base)
   if (!patterns.some((q) => q.number === number)) throw new Error(`No pattern ${number}`)
-  return rebuild(model, base, patterns.filter((q) => q.number !== number))
+  return rebuild(
+    model,
+    base,
+    patterns.filter((q) => q.number !== number),
+  )
 }
 
 /**
@@ -95,8 +104,7 @@ export function select(t: Track, number: number): Track {
   return t
 }
 
-export const selectPattern = (model: Model, base: Uint8Array, number: number) =>
-  select(new Track(model, base), number)
+export const selectPattern = (model: Model, base: Uint8Array, number: number) => select(new Track(model, base), number)
 
 /** The pattern number selected in a memory image, if one of the stored ones. */
 export function selectedNumber(model: Model, data: Uint8Array): number | null {

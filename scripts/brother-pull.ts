@@ -66,7 +66,11 @@ function writePng(path: string, cells: Uint8Array, w: number, h: number, threads
 
 async function report(memoryPath: string, data: Uint8Array) {
   const mem = inspectMemory(model, data)
-  const yarns = readYarns(model, data, mem.patterns.filter((p) => p.stitches.length))
+  const yarns = readYarns(
+    model,
+    data,
+    mem.patterns.filter((p) => p.stitches.length),
+  )
   console.log(`\nMemory of the ${mem.model}: ${mem.size} bytes, saved to ${memoryPath}`)
   console.log(`  pattern table: ${mem.tableEntries} entries; free memory: ${mem.freeBytes} bytes`)
   if (mem.selected) console.log(`  selected: selector ${mem.selected.selector}, pattern ${mem.selected.pattern}`)
@@ -78,7 +82,11 @@ async function report(memoryPath: string, data: Uint8Array) {
   for (const p of mem.patterns) await reportPattern(p, mem, yarns.get(p.number))
 
   const bad = mem.problems.length + mem.patterns.reduce((n, p) => n + p.problems.length, 0)
-  console.log(bad ? `\n✗ ${bad} problem${bad > 1 ? 's' : ''} found.` : `\n✓ Memory checks out: table, pointers and every pattern are consistent.`)
+  console.log(
+    bad
+      ? `\n✗ ${bad} problem${bad > 1 ? 's' : ''} found.`
+      : `\n✓ Memory checks out: table, pointers and every pattern are consistent.`,
+  )
 }
 
 /** The pattern in words, for reading without the machine. */
@@ -93,7 +101,9 @@ function describe(p: StoredPattern, mem: Inspection, threads: string[], noted: b
       : `Height:     ${rows} rows`,
     `Colors:     ${p.slots ? p.colors : 2}${p.slots ? `, double bed (memo cycles ${p.colors}..1)` : ', single bed'}`,
     ...threads.map((t, i) =>
-      p.slots ? `            ${i + 1} = color ${i + 1} (memo ${i + 1}): ${t}` : `            ${i ? 'contrast yarn' : 'background (main yarn)'}: ${t}`,
+      p.slots
+        ? `            ${i + 1} = color ${i + 1} (memo ${i + 1}): ${t}`
+        : `            ${i ? 'contrast yarn' : 'background (main yarn)'}: ${t}`,
     ),
     `            ${noted ? 'the yarns noted in the memory by the app' : 'placeholder colors: no yarns noted in the memory for this pattern'}`,
     `Variations: ${mem.variations.length ? mem.variations.join(', ') : 'none'}`,
@@ -109,7 +119,9 @@ function describe(p: StoredPattern, mem: Inspection, threads: string[], noted: b
 
 async function reportPattern(p: StoredPattern, mem: Inspection, yarns: Yarns | undefined) {
   const colorText = p.colors > 2 ? `${p.colors} colors (memo cycles ${p.colors}..1)` : '2 colors'
-  console.log(`\nPattern ${p.number}: ${p.width} stitches × ${p.height} rows, ${colorText}, ${p.bytes} bytes at offset ${p.offset}`)
+  console.log(
+    `\nPattern ${p.number}: ${p.width} stitches × ${p.height} rows, ${colorText}, ${p.bytes} bytes at offset ${p.offset}`,
+  )
   for (const msg of p.problems) console.log(`  ✗ ${msg}`)
   for (const msg of p.warnings) console.log(`  ! ${msg}`)
   if (!p.stitches.length) return
@@ -131,7 +143,14 @@ async function reportPattern(p: StoredPattern, mem: Inspection, yarns: Yarns | u
   console.log(`  wrote ${files.join(', ')}`)
   if (p.width <= 120 && height <= 80) console.log(asciiArt(p).replace(/^/gm, '    '))
   if (validSize(p.width, height)) {
-    const hash = await encodeState({ width: p.width, height, aspect: (noted && yarns.aspect) || 1.5, cells, threads, colors })
+    const hash = await encodeState({
+      width: p.width,
+      height,
+      aspect: (noted && yarns.aspect) || 1.5,
+      cells,
+      threads,
+      colors,
+    })
     console.log(`  open in the app: ${args['app-url']}#${hash}`)
   }
 }
@@ -160,7 +179,9 @@ async function findPort(): Promise<string> {
 
 const path = await findPort()
 const port = new SerialPort({ path, baudRate: 9600, dataBits: 8, stopBits: 1, parity: 'none', autoOpen: false })
-await new Promise<void>((ok, ko) => port.open((e) => (e ? ko(e) : ok()))).catch((e) => fail(`Cannot open ${path}: ${e.message}`))
+await new Promise<void>((ok, ko) => port.open((e) => (e ? ko(e) : ok()))).catch((e) =>
+  fail(`Cannot open ${path}: ${e.message}`),
+)
 
 const logPath = `${base}.log`
 const t0 = Date.now()

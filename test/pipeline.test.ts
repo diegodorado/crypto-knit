@@ -1,9 +1,42 @@
 // Run: yarn test
 import assert from 'node:assert/strict'
-import { CLEANUP_KNOB, IMAGE_STEPS, IMAGE_STEP_INFO, PHOTO_DEFAULTS, PIXEL_DEFAULTS, boxBlur, cleanup, downsample, isOn, newStepCache, processImage, softenMask, validOrder, withStep, workSize, coverBox, resampleArea, WORK_LONG_SIDE, NO_VIEW, viewTransform, applyAffine, panBy } from '../src/pipeline.ts'
+import {
+  CLEANUP_KNOB,
+  IMAGE_STEPS,
+  IMAGE_STEP_INFO,
+  PHOTO_DEFAULTS,
+  PIXEL_DEFAULTS,
+  boxBlur,
+  cleanup,
+  downsample,
+  isOn,
+  newStepCache,
+  processImage,
+  softenMask,
+  validOrder,
+  withStep,
+  workSize,
+  coverBox,
+  resampleArea,
+  WORK_LONG_SIDE,
+  NO_VIEW,
+  viewTransform,
+  applyAffine,
+  panBy,
+} from '../src/pipeline.ts'
 
 /** Every step on, every knob neutral: the image must come out as it went in. */
-const NEUTRAL = { ...PHOTO_DEFAULTS, off: [], simplify: 0, brightness: 0, contrast: 0, saturation: 0, warmth: 0, sharpen: 0, outline: 0 }
+const NEUTRAL = {
+  ...PHOTO_DEFAULTS,
+  off: [],
+  simplify: 0,
+  brightness: 0,
+  contrast: 0,
+  saturation: 0,
+  warmth: 0,
+  sharpen: 0,
+  outline: 0,
+}
 
 const gray = (w: number, h: number, v: number) => {
   const rgba = new Uint8ClampedArray(w * h * 4).fill(v)
@@ -20,7 +53,8 @@ function testNeutral() {
 
 function testTones() {
   // half dark, half light
-  const w = 8, h = 2
+  const w = 8,
+    h = 2
   const rgba = gray(w, h, 100)
   for (let i = 0; i < w * h; i++) if (i % w >= 4) rgba.fill(160, i * 4, i * 4 + 3)
   const spread = (out: Uint8ClampedArray) => out[4 * 4] - out[0]
@@ -39,7 +73,8 @@ function testTones() {
 }
 
 function testBackgroundAndStop() {
-  const w = 4, h = 1
+  const w = 4,
+    h = 1
   const rgba = gray(w, h, 50)
   const mask = Float32Array.from([1, 1, 0, 0])
   const s = { ...NEUTRAL, softness: 0, brightness: 0.8 }
@@ -59,7 +94,8 @@ function testBackgroundAndStop() {
 
 function testSharpenOutline() {
   // a vertical edge: sharpening overshoots on both sides, the outline darkens it
-  const w = 12, h = 6
+  const w = 12,
+    h = 6
   const rgba = gray(w, h, 60)
   for (let i = 0; i < w * h; i++) if (i % w >= 6) rgba.fill(180, i * 4, i * 4 + 3)
   const at = (out: Uint8ClampedArray, x: number) => out[(3 * w + x) * 4]
@@ -106,9 +142,15 @@ function testResampleArea() {
   const row = px([0, 100, 200])
   assert.deepEqual([...resampleArea(row, 3, 1, { x: 0.5, y: 0, w: 2, h: 1 }, 1, 1)], [100, 100, 100, 100])
   // 3 → 2: each output covers 1.5 pixels
-  assert.deepEqual([...resampleArea(row, 3, 1, { x: 0, y: 0, w: 3, h: 1 }, 2, 1)].filter((_, i) => i % 4 === 0), [33, 167])
+  assert.deepEqual(
+    [...resampleArea(row, 3, 1, { x: 0, y: 0, w: 3, h: 1 }, 2, 1)].filter((_, i) => i % 4 === 0),
+    [33, 167],
+  )
   // upscaling just repeats
-  assert.deepEqual([...resampleArea(px([10, 90]), 2, 1, { x: 0, y: 0, w: 2, h: 1 }, 4, 1)].filter((_, i) => i % 4 === 0), [10, 10, 90, 90])
+  assert.deepEqual(
+    [...resampleArea(px([10, 90]), 2, 1, { x: 0, y: 0, w: 2, h: 1 }, 4, 1)].filter((_, i) => i % 4 === 0),
+    [10, 10, 90, 90],
+  )
 }
 
 function testCleanup() {
@@ -140,17 +182,24 @@ function testOnOffAndOrder() {
   assert.notDeepEqual([...brightFirst], [...contrastFirst])
   // stopping after a step follows the order: after contrast (first) there's no brightening yet
   const onlyContrast = processImage(two, 2, 1, 1, withStep(s, 'brightness', false))
-  assert.deepEqual([...processImage(two, 2, 1, 1, { ...s, order: ['contrast', 'brightness', ...rest] }, null, 'contrast')], [...onlyContrast])
+  assert.deepEqual(
+    [...processImage(two, 2, 1, 1, { ...s, order: ['contrast', 'brightness', ...rest] }, null, 'contrast')],
+    [...onlyContrast],
+  )
   // a broken saved order falls back to the default
   assert.deepEqual(validOrder(['simplify']), IMAGE_STEPS)
   assert.deepEqual(validOrder([...IMAGE_STEPS].reverse()), [...IMAGE_STEPS].reverse())
   assert.ok(isOn(withStep(PIXEL_DEFAULTS, 'sharpen', true), 'sharpen'))
-  assert.ok(IMAGE_STEPS.every((id) => !isOn(PIXEL_DEFAULTS, id)), 'pixel art starts with every image step off')
+  assert.ok(
+    IMAGE_STEPS.every((id) => !isOn(PIXEL_DEFAULTS, id)),
+    'pixel art starts with every image step off',
+  )
 }
 
 function testCache() {
   // a cached run gives what a fresh one gives, through changes, toggles, reorders and previews
-  const w = 24, h = 20
+  const w = 24,
+    h = 20
   const rgba = gray(w, h, 0)
   for (let i = 0; i < w * h; i++) rgba.set([(i * 37) % 256, (i * 11) % 256, (i * 5) % 200, 255], i * 4)
   const mask = Float32Array.from({ length: w * h }, (_, i) => (i % w) / w)
@@ -179,7 +228,9 @@ function testCache() {
 
 function testBoxBlur() {
   // the running-sum blur against the plain average, edges clamped
-  const w = 7, h = 5, r = 2
+  const w = 7,
+    h = 5,
+    r = 2
   const src = Float32Array.from({ length: w * h }, (_, i) => (i * 13) % 17)
   const at = (x: number, y: number) => src[Math.min(h - 1, Math.max(0, y)) * w + Math.min(w - 1, Math.max(0, x))]
   const out = boxBlur(src, w, h, r)
@@ -224,11 +275,31 @@ function testView() {
 
 function testSteps() {
   // every knob names a setting, and every setting has a control
-  const keys = new Set([...Object.values(IMAGE_STEP_INFO).map((i) => i.knob.key), CLEANUP_KNOB.key, 'order', 'off', 'yarns'])
+  const keys = new Set([
+    ...Object.values(IMAGE_STEP_INFO).map((i) => i.knob.key),
+    CLEANUP_KNOB.key,
+    'order',
+    'off',
+    'yarns',
+  ])
   assert.deepEqual([...keys].sort(), Object.keys(PHOTO_DEFAULTS).sort())
 }
 
-for (const t of [testNeutral, testTones, testBackgroundAndStop, testSharpenOutline, testDownsample, testWorkSizeAndCover, testResampleArea, testCleanup, testOnOffAndOrder, testCache, testBoxBlur, testView, testSteps]) {
+for (const t of [
+  testNeutral,
+  testTones,
+  testBackgroundAndStop,
+  testSharpenOutline,
+  testDownsample,
+  testWorkSizeAndCover,
+  testResampleArea,
+  testCleanup,
+  testOnOffAndOrder,
+  testCache,
+  testBoxBlur,
+  testView,
+  testSteps,
+]) {
   t()
   console.log(`ok ${t.name}`)
 }

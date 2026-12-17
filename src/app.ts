@@ -73,7 +73,6 @@ import {
   SAME_COLOR,
 } from './pattern.ts'
 
-
 // custom $ simple function
 const $ = <T extends HTMLElement>(id: string) => {
   const element = document.getElementById(id) as T
@@ -91,8 +90,7 @@ const getContext = (canvas: HTMLCanvasElement): CanvasRenderingContext2D => {
   return context
 }
 
-const clamp = (val: number, min: number, max: number) =>
-  Math.max(min, Math.min(max, val))
+const clamp = (val: number, min: number, max: number) => Math.max(min, Math.min(max, val))
 
 // get all required html elements
 const canvas = $<HTMLCanvasElement>('canvas')
@@ -107,12 +105,7 @@ const serialBtn = $('serialBtn')
 const importViewBtn = $('importViewBtn')
 const exportBtn = $('exportBtn')
 const exportMenu = $<HTMLUListElement>('exportMenu')
-const paletteBtns = [
-  $('paletteBtn0'),
-  $('paletteBtn1'),
-  $('paletteBtn2'),
-  $('paletteBtn3'),
-]
+const paletteBtns = [$('paletteBtn0'), $('paletteBtn1'), $('paletteBtn2'), $('paletteBtn3')]
 const threadPicker = $('threadPicker')
 const threadSwatches = $('threadSwatches')
 const yarnEditor = $('yarnEditor')
@@ -151,10 +144,7 @@ const setStatus = (message: string, level: StatusLevel = 'info') => {
   statusEl.className = level
 }
 
-const machines: Machine[] = [
-  new Passap(setStatus),
-  ...BROTHER_MODELS.map((model) => new Brother(setStatus, model)),
-]
+const machines: Machine[] = [new Passap(setStatus), ...BROTHER_MODELS.map((model) => new Brother(setStatus, model))]
 const findMachine = (id: string | null) => machines.find((m) => m.id === id)
 let machine: Machine = findMachine(localStorage.getItem('machine')) ?? machines[0]
 
@@ -244,7 +234,8 @@ const updateToolUI = () => {
   pencilBtn.classList.toggle('active', tool === 'pencil')
   fillBtn.classList.toggle('active', tool === 'fill')
   brushSizeBtn.textContent = `${brushSize}`
-  for (const b of brushMenu.children) b.classList.toggle('selected', Number((b as HTMLElement).dataset.size) === brushSize)
+  for (const b of brushMenu.children)
+    b.classList.toggle('selected', Number((b as HTMLElement).dataset.size) === brushSize)
   placeCursor()
 }
 
@@ -375,7 +366,7 @@ const rasterizeView = (
   w: number,
   h: number,
   pixelated: boolean,
-  fill: string | null
+  fill: string | null,
 ) => {
   const tmp = document.createElement('canvas')
   tmp.width = w
@@ -555,7 +546,10 @@ const edgeYarn = (cells: Uint8Array, inside: Uint8Array, w: number, h: number) =
       const i = y * w + x
       if (!inside[i]) continue
       const edge =
-        (x > 0 && !inside[i - 1]) || (x < w - 1 && !inside[i + 1]) || (y > 0 && !inside[i - w]) || (y < h - 1 && !inside[i + w])
+        (x > 0 && !inside[i - 1]) ||
+        (x < w - 1 && !inside[i + 1]) ||
+        (y > 0 && !inside[i - w]) ||
+        (y < h - 1 && !inside[i + w])
       if (edge) count.set(cells[i], (count.get(cells[i]) ?? 0) + 1)
     }
   let best = 0
@@ -657,7 +651,15 @@ const importImage = (src: string, name: string, done?: () => void, pixelated = f
   img.onload = () => {
     checkpoint()
     // the canvas's number is kept until Done says whether the picture replaces it or is a new one
-    importedImage = { image: img, colors: [], crop: { ...NO_CROP }, view: { ...NO_VIEW }, pixelated, settings: loadSettings(pixelated), detection: null }
+    importedImage = {
+      image: img,
+      colors: [],
+      crop: { ...NO_CROP },
+      view: { ...NO_VIEW },
+      pixelated,
+      settings: loadSettings(pixelated),
+      detection: null,
+    }
     done?.()
     openImportDialog(true)
     ensureDetection()
@@ -691,7 +693,10 @@ const toggleGallery = async (open = galleryPane.hidden) => {
   try {
     galleryImages = await loadGallery()
     galleryPane.innerHTML = galleryImages
-      .map((g, i) => `<img src="${g.thumbnail}" data-index="${i}" alt="" title="${g.title.replace(/"/g, '&quot;')}" loading="lazy" />`)
+      .map(
+        (g, i) =>
+          `<img src="${g.thumbnail}" data-index="${i}" alt="" title="${g.title.replace(/"/g, '&quot;')}" loading="lazy" />`,
+      )
       .join('')
   } catch (e) {
     galleryPane.innerHTML = `<div class="message">Could not load the gallery: ${(e as Error).message}</div>`
@@ -778,7 +783,13 @@ let strokeBefore: Snapshot | null = null
 /** A copy of the held image record: crop and colors are changed in place while it's held. */
 const copyHeld = (h: typeof importedImage) =>
   h
-    ? { ...h, crop: { ...h.crop }, view: { ...h.view }, colors: [...h.colors], settings: { ...h.settings, order: [...h.settings.order], off: [...h.settings.off] } }
+    ? {
+        ...h,
+        crop: { ...h.crop },
+        view: { ...h.view },
+        colors: [...h.colors],
+        settings: { ...h.settings, order: [...h.settings.order], off: [...h.settings.off] },
+      }
     : null
 
 const snapshot = (): Snapshot => ({
@@ -934,8 +945,7 @@ const onDownloadClick = () => {
   downloadDataUrl('pattern.png', tmp.toDataURL())
 }
 
-const onExportClick = () =>
-  downloadDataUrl('knit.jpg', glslCanvas.toDataURL('image/jpeg', 1.0))
+const onExportClick = () => downloadDataUrl('knit.jpg', glslCanvas.toDataURL('image/jpeg', 1.0))
 
 const onShareClick = async () => {
   await saveStateNow()
@@ -959,7 +969,14 @@ const EXPORT_ACTIONS: Record<string, () => void> = {
   preview: onExportClick,
 }
 
-const getPattern = (): KnitPattern => ({ width, height, indexes: cells.slice(), colors, threads: threads.slice(0, colors), aspect })
+const getPattern = (): KnitPattern => ({
+  width,
+  height,
+  indexes: cells.slice(),
+  colors,
+  threads: threads.slice(0, colors),
+  aspect,
+})
 
 const updateSerialBtn = () => {
   serialBtn.dataset.tooltip = `Machine: ${machine.name}${machine.connected ? ' (connected)' : ''}`
@@ -1110,11 +1127,10 @@ const updateSelectedColor = () => {
 
 /** Catalog swatches as a color chart (grays, then by hue), then the add button. */
 const renderSwatches = () => {
-  threadSwatches.innerHTML =
-    sortByHue(catalog)
-      .map((c) => `<button class="swatch" data-thread="${c}" style="background-color:${c}"></button>`)
-      .join('') +
-    `<button class="swatch add" data-tooltip="Add a yarn"><i class="las la-plus"></i></button>`
+  const swatches = sortByHue(catalog)
+    .map((c) => `<button class="swatch" data-thread="${c}" style="background-color:${c}"></button>`)
+    .join('')
+  threadSwatches.innerHTML = `${swatches}<button class="swatch add" data-tooltip="Add a yarn"><i class="las la-plus"></i></button>`
 }
 
 const updateThreadPicker = () => {
@@ -1237,7 +1253,8 @@ const colorsMenu = $('colorsMenu')
 const updateColorsUI = () => {
   paletteBtns.forEach((btn, i) => (btn.hidden = i >= colors))
   colorsBtn.innerHTML = `<span>${colors}</span><span>colors</span>`
-  for (const b of colorsMenu.children) b.classList.toggle('selected', Number((b as HTMLElement).dataset.colors) === colors)
+  for (const b of colorsMenu.children)
+    b.classList.toggle('selected', Number((b as HTMLElement).dataset.colors) === colors)
   updatePatternInfo()
 }
 
@@ -1312,7 +1329,7 @@ const paintPreview = (
   rgba: ArrayLike<number>,
   w: number,
   h: number,
-  ratio = width / (height * aspect)
+  ratio = width / (height * aspect),
 ) => {
   target.width = w
   target.height = h
@@ -1380,7 +1397,8 @@ const renderMatchRows = () => {
   matchRows.innerHTML = matches
     .map(({ slot, exact, yarn, distance }) => {
       const head = `<span class="slot">${slot + 1}</span>`
-      if (!exact) return `<li>${head}${swatch(yarn)}<code>${yarn}</code><span class="note">transparent in the image</span></li>`
+      if (!exact)
+        return `<li>${head}${swatch(yarn)}<code>${yarn}</code><span class="note">transparent in the image</span></li>`
       if (fromPicture)
         return `<li>${head}${swatch(yarn)}<code>${yarn}</code><span class="note">${
           catalog.includes(yarn) ? 'in your catalog' : 'added to your catalog on Done'
@@ -1403,7 +1421,7 @@ const buildStepList = () => {
     `<button class="eye" data-eye="${id}" title="${title}"><i class="las la-eye"></i></button>`
   const viewRows = VIEW_INFO.map(
     (k) =>
-      `<li data-view="${k.key}" title="${k.hint}"><span class="handle fixed"></span><span class="eyeSpace"></span><span class="name">${k.label}</span><span class="control"><input type="range" data-view-knob="${k.key}" min="${k.min}" max="${k.max}" step="${k.step}" /><span class="value"></span></span><span class="note"><button class="reset" data-reset="${k.key}" title="Reset"><i class="las la-undo"></i></button></span></li>`
+      `<li data-view="${k.key}" title="${k.hint}"><span class="handle fixed"></span><span class="eyeSpace"></span><span class="name">${k.label}</span><span class="control"><input type="range" data-view-knob="${k.key}" min="${k.min}" max="${k.max}" step="${k.step}" /><span class="value"></span></span><span class="note"><button class="reset" data-reset="${k.key}" title="Reset"><i class="las la-undo"></i></button></span></li>`,
   )
   const stepRow = (id: ImageStepId) => {
     const info = IMAGE_STEP_INFO[id]
@@ -1480,7 +1498,7 @@ const setupPreviewPan = () => {
       const zoom = clamp(Math.round(held.view.zoom * Math.exp(-e.deltaY * 0.002) * 100) / 100, min, max)
       changeView({ ...held.view, zoom })
     },
-    { passive: false }
+    { passive: false },
   )
 }
 
@@ -1641,7 +1659,8 @@ const writeViewUrl = (push: boolean) => {
 const importEmpty = $('importEmpty')
 const setImportEmpty = (empty: boolean) => {
   importEmpty.hidden = !empty
-  for (const el of importModal.querySelectorAll<HTMLElement>('.stage, #importDoneBtn, #importOtherBtn')) el.hidden = empty
+  for (const el of importModal.querySelectorAll<HTMLElement>('.stage, #importDoneBtn, #importOtherBtn'))
+    el.hidden = empty
   updateImportDone()
 }
 
@@ -1759,7 +1778,9 @@ const setupStepDrag = () => {
       window.removeEventListener('pointerup', end)
       window.removeEventListener('pointercancel', end)
       li.classList.remove('dragging')
-      const order = [...stepList.querySelectorAll<HTMLElement>('li[data-step]')].map((r) => r.dataset.step as ImageStepId)
+      const order = [...stepList.querySelectorAll<HTMLElement>('li[data-step]')].map(
+        (r) => r.dataset.step as ImageStepId,
+      )
       if (importedImage && order.join() !== importedImage.settings.order.join())
         changeSettings({ ...importedImage.settings, order }, true)
     }
@@ -1919,7 +1940,14 @@ const showSizeValues = () => {
 
 const openSizePane = () => {
   closeThreadPicker()
-  sizeStart = { cells, width, height, aspect, imageCrop: importedImage ? { ...importedImage.crop } : null, before: snapshot() }
+  sizeStart = {
+    cells,
+    width,
+    height,
+    aspect,
+    imageCrop: importedImage ? { ...importedImage.crop } : null,
+    before: snapshot(),
+  }
   paneCrop = importedImage ? { ...importedImage.crop } : { ...NO_CROP }
   setCropBounds()
   showSizeValues()
@@ -2228,8 +2256,7 @@ const init = () => {
   })
   paletteBtns.forEach(setupPaletteButton)
 
-  const swatchThread = (e: Event) =>
-    (e.target as HTMLElement).closest<HTMLElement>('.swatch')?.dataset.thread ?? null
+  const swatchThread = (e: Event) => (e.target as HTMLElement).closest<HTMLElement>('.swatch')?.dataset.thread ?? null
   // clicks inside the picker (including drags that end outside it) don't close it
   threadPicker.addEventListener('click', (e) => e.stopPropagation())
   threadPicker.addEventListener('pointerdown', () => (pointerFromPicker = true))
@@ -2355,7 +2382,7 @@ const init = () => {
       else if (e.code === 'BracketLeft') stepBrushSize(-1)
       else if (e.code === 'BracketRight') stepBrushSize(1)
     },
-    true
+    true,
   )
 
   tryLoadState().then(bindCanvas)
@@ -2385,5 +2412,5 @@ init()
 
 /** Show the page (hidden by the inline style) once the fonts are in, or after 1.5s at most. */
 Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 1500))]).then(() =>
-  requestAnimationFrame(() => document.body.classList.add('ready'))
+  requestAnimationFrame(() => document.body.classList.add('ready')),
 )

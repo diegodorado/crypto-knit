@@ -54,7 +54,8 @@ export function inspectMemory(model: Model, data: Uint8Array): Inspection {
 
   const tableBytes = t.tableBytes()
   const okTable = tableBytes > 0 && tableBytes % ENTRY_SIZE === 0 && tableBytes <= 100 * ENTRY_SIZE
-  if (!okTable) problems.push(`pattern table pointer ${hex(t.getWord(-240))} gives ${tableBytes} bytes, not a whole table`)
+  if (!okTable)
+    problems.push(`pattern table pointer ${hex(t.getWord(-240))} gives ${tableBytes} bytes, not a whole table`)
   const avail = t.availableOffset()
   if (avail < INITIAL_AVAILABLE || avail > size) problems.push(`free-memory pointer ${avail} is out of range`)
 
@@ -89,7 +90,9 @@ export function inspectMemory(model: Model, data: Uint8Array): Inspection {
     try {
       digits = t.getBcd(loc + 2, 10)
     } catch {
-      problems.push(`table entry ${i}: not BCD (${Array.from(t.getBytes(loc, 7), (b) => b.toString(16).padStart(2, '0')).join(' ')})`)
+      problems.push(
+        `table entry ${i}: not BCD (${Array.from(t.getBytes(loc, 7), (b) => b.toString(16).padStart(2, '0')).join(' ')})`,
+      )
       continue
     }
     const rows = +digits.slice(0, 3)
@@ -110,7 +113,8 @@ export function inspectMemory(model: Model, data: Uint8Array): Inspection {
     const p = inspectPattern(t, { number, offset, rows, stitches })
     if (numbers.has(number)) p.problems.push(`pattern number ${number} appears twice in the table`)
     numbers.add(number)
-    if (offset + p.bytes > avail) p.problems.push(`its data runs past the free-memory pointer (${offset + p.bytes} > ${avail})`)
+    if (offset + p.bytes > avail)
+      p.problems.push(`its data runs past the free-memory pointer (${offset + p.bytes} > ${avail})`)
     for (const [o, len, n] of used) {
       if (offset < o + len && o < offset + p.bytes) p.problems.push(`its data overlaps pattern ${n}`)
     }
@@ -133,7 +137,13 @@ function inspectPattern(
   const bytes = patternBytes(rows, stitches)
   const base = { number, offset, bytes, width: stitches, height: rows, colors: 2 }
   if (problems.length || offset + bytes > t.size) {
-    return { ...base, stitches: new Uint8Array(0), memo: [], problems: problems.length ? problems : ['its data runs past the end of memory'], warnings: [] }
+    return {
+      ...base,
+      stitches: new Uint8Array(0),
+      memo: [],
+      problems: problems.length ? problems : ['its data runs past the end of memory'],
+      warnings: [],
+    }
   }
   const raw = t.getBytes(-(offset + bytes), bytes)
   const p = decodeRows(raw, rows, stitches)
@@ -142,7 +152,8 @@ function inspectPattern(
   const differ = raw.reduce((n, b, i) => n + (b !== again[i] ? 1 : 0), 0)
   const warnings = differ ? [`${differ} bytes have padding bits set (the rows themselves read fine)`] : []
   const memo = Array.from(p.memo!)
-  if (memo.some((m) => m > 9)) problems.push(`memo has non-digit values (${[...new Set(memo.filter((m) => m > 9))].join(', ')})`)
+  if (memo.some((m) => m > 9))
+    problems.push(`memo has non-digit values (${[...new Set(memo.filter((m) => m > 9))].join(', ')})`)
 
   // a multicolor pattern: memo cycles N..1 every N rows (what img2track and this app write)
   const top = Math.max(...memo)
@@ -164,7 +175,8 @@ export function asciiArt(p: StoredPattern): string {
   const rows: string[] = []
   if (p.slots) {
     const h = p.height / p.colors
-    for (let r = 0; r < h; r++) rows.push(Array.from(p.slots.slice(r * p.width, (r + 1) * p.width), (c) => c + 1).join(''))
+    for (let r = 0; r < h; r++)
+      rows.push(Array.from(p.slots.slice(r * p.width, (r + 1) * p.width), (c) => c + 1).join(''))
   } else {
     for (let r = 0; r < p.height; r++) {
       rows.push(Array.from(p.stitches.slice(r * p.width, (r + 1) * p.width), (s) => (s ? '#' : '.')).join(''))

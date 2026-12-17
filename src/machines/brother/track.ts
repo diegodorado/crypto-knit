@@ -30,8 +30,7 @@ export type Variation = (typeof VARIATIONS)[number]
 
 export const trackSize = (model: Model) => TRACK_SIZE[model]
 export const sectorsPerTrack = (model: Model) => TRACK_SIZE[model] / SECTOR_SIZE
-export const trackNumber = (model: Model, sector: number) =>
-  1 + Math.floor(sector / sectorsPerTrack(model))
+export const trackNumber = (model: Model, sector: number) => 1 + Math.floor(sector / sectorsPerTrack(model))
 /** KH-965i / KH-970 load a single pattern ("page" models) instead of the whole track. */
 export const isPageModel = (model: Model) => model === 'KH-965i' || model === 'KH-970'
 
@@ -95,9 +94,7 @@ export class Track extends Memory {
   }
 
   entries(): PatternEntry[] {
-    return Array.from({ length: this.tableLength() }, (_, i) => this.entry(i)).filter(
-      (e) => e.offset !== 0,
-    )
+    return Array.from({ length: this.tableLength() }, (_, i) => this.entry(i)).filter((e) => e.offset !== 0)
   }
 
   private setEntry(i: number, e: PatternEntry): void {
