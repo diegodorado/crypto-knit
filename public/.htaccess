@@ -1,5 +1,5 @@
-# The page must never be served from a cache (the hosting's nginx kept the old page at /cryptoknit/
-# after a deploy). Assets have hashed names, so they can be cached for good.
+# The page must never be served from a cache (the hosting's nginx kept the old page after a
+# deploy). Assets have hashed names, so they can be cached for good.
 <IfModule mod_headers.c>
   <FilesMatch "\.html$">
     Header set Cache-Control "no-cache, no-store, must-revalidate"

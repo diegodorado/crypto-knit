@@ -1,6 +1,6 @@
 # Brother KH-930/940 and KR-830 manuals: what the app relies on
 
-Notes from December 2026 on the parts of Brother's manuals that crypto-knit's Brother support is
+Notes from December 2026 on the parts of Brother's manuals that pixinit's Brother support is
 built on. They are written in our own words, with page references so the original can be checked.
 The manuals themselves are not in the repo: the PDFs (and a searchable OCR text of each) are kept
 locally in `data/`, which git ignores.

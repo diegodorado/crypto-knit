@@ -29,7 +29,7 @@ const { values: args } = parseArgs({
     port: { type: 'string' },
     out: { type: 'string', default: 'pulls' },
     file: { type: 'string' },
-    'app-url': { type: 'string', default: 'http://localhost:5173/cryptoknit/' },
+    'app-url': { type: 'string', default: 'http://localhost:5173/pixinit/' },
     quiet: { type: 'boolean', default: false },
 
     help: { type: 'boolean', short: 'h', default: false },

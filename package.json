@@ -1,5 +1,5 @@
 {
-  "name": "crypto-knit",
+  "name": "pixinit",
   "version": "1.0.0",
   "license": "MIT",
   "private": true,
@@ -13,7 +13,7 @@
     "lint": "biome lint",
     "format": "biome format --write",
     "brother:pull": "node --experimental-transform-types --no-warnings scripts/brother-pull.ts",
-    "upload": "dotenv -- bash -c 'ncftpput -z -R -v -m -u \"$FTPUSR\" -p \"$FTPPWD\"  ftp.ceiborg.com /public_html/cryptoknit dist/* dist/.htaccess'"
+    "upload": "dotenv -- bash -c 'ncftpput -z -R -v -m -u \"$FTPUSR\" -p \"$FTPPWD\"  ftp.ceiborg.com /public_html/pixinit dist/* dist/.htaccess'"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",

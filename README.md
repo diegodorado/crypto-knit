@@ -1,4 +1,6 @@
-# Crypto-Knit
+# pixinit
+
+*(pixels i knit)*
 
 Pixel pattern editor with a knitted preview (GLSL shader) that sends patterns to knitting
 machines over Web Serial (Chrome only).
