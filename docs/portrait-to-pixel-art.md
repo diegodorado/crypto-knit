@@ -106,10 +106,19 @@ style prompt, then snapped to the grid.
 
 ### Teacher candidates
 
-- [Pixa/face-to-pixel-art-sdxl](https://huggingface.co/Pixa/face-to-pixel-art-sdxl): turns a face
-  photo into LucasArts adventure-game pixel art, very close to the reference. It is built on SDXL,
-  which runs on a 10 GB card at roughly 10–20 s per image, so a few hundred pairs overnight. The
-  best first candidate. *Unverified:* its license and its output quality.
+- **SD1.5 img2img + pixel-art LoRA + IP-Adapter face** (tested in the separate `img2pxl` repo):
+  SD1.5 at 512 px, the PixelArtRedmond LoRA, LCM-LoRA for 6 steps, img2img from the photo at
+  strength 0.5, and IP-Adapter Plus Face (CLIP-based, no InsightFace) at 0.6 to hold the
+  likeness. About 6 s per portrait on the M1; *estimated* under 1 s on the 3080. On 20 celebrity
+  photos, 18 came out usable. Weak spots: bright lipstick turns hot pink at 8 colors, and skin
+  sometimes comes out lighter. Because it starts from the photo, the drawing stays lined up with
+  it, which suits a paired image-to-image student.
+- [Pixa/face-to-pixel-art-sdxl](https://huggingface.co/Pixa/face-to-pixel-art-sdxl): a Gradio app
+  (code only, no weights, no downloads yet) that turns a face photo into LucasArts adventure-game
+  pixel art, close to the reference. SDXL with InstantID, IP-Adapter and a depth ControlNet at
+  20 steps: *estimated* 25–40 s per portrait on the 3080 (it has to offload at 10 GB). InstantID's
+  face model (InsightFace `antelopev2`) is licensed non-commercial only. It redraws the face
+  rather than starting from the photo, so the pairs line up less well.
 - **Qwen-Image-Edit:** open weights (community copies say Apache 2.0; check the official repo). On
   10 GB it needs a low-bit quantization plus offloading to system RAM: published GGUF files
   recommend 16 GB or more ([1](https://huggingface.co/badgame/qwen-image-edit-gguf),
@@ -123,16 +132,79 @@ style prompt, then snapped to the grid.
 The style prompt should say to keep the person's own clothes and to add no accessories. A teacher
 that invents things at random teaches a small model a blurry average of them.
 
-## Plan, if this is picked up
+## Dithering
 
-1. **Teacher test:** run `Pixa/face-to-pixel-art-sdxl` on the reference photo and about 10 FFHQ
-   faces on the 3080, then compare with the reference portrait.
-2. **Data pipeline** (a Python folder in this repo): face photo → the existing face framing →
-   teacher → grid snap → a 128×85 target.
-3. **Training:** PyTorch on the 3080 (the M1 is slower). Judge the model on unseen photos, then
-   export to ONNX. Host the weights outside git.
-4. **Browser integration** behind the portrait button. The model's output then goes through the
-   existing palette, yarn match and cleanup steps.
+The app's import already dithers (`src/dither.ts`: ordered and error diffusion in OKLab, with the
+outline and the face's features kept undithered). It belongs after the model, not in the
+training data:
 
-Open questions: commercial or non-commercial use (it decides the photo set), and whether the 3080
-is reachable from the development machine or runs scripts by hand.
+- **It depends on the yarns.** Dithering spreads two yarns to stand for a tone between them, so it
+  can only run once the 2–4 yarns are picked. Dithered targets would bake in one palette.
+- **It works at stitch scale.** It has to run on the final grid, after the 1.5× stitch
+  correction. Dither patterns made on square pixels and then squashed come out uneven.
+- **Small models can't learn it.** A dither is high-frequency texture with no single right answer;
+  trained on it, a small image-to-image model averages it into mush. Flat regions are easy.
+
+What the data does need, for dithering to work later, is the **in-between tones**: the student
+should output enough colors (about 8–16) with shading ramps for the dither to render. Crushed to 4
+colors early, there is nothing left between the yarns.
+
+One check does belong at generation time: judge candidates by how they look **as a 4-color knit**
+(through the app's own palette and dither steps), not only as the 128 px sprite. `dither.ts` and
+`indexImage` are pure (RGBA in, slots out), so a small Node script can run them from the
+dataset tools.
+
+## Plan
+
+### The student's output
+
+128×128 square pixels with about 8–16 colors and a flat background. The app's existing steps then
+make it knittable: the stitch-shape squash, palette and yarn match, dither, cleanup. This is easier
+to learn than 4-color stitches, and the data stays useful if the knitting steps change.
+
+### The dataset factory
+
+Generating the pairs takes the most work: small batches, checks by eye and by script, retuning,
+comparing before and after. So it is a pipeline of cached stages, in the `img2pxl` repo (heavy
+Python dependencies; this repo only takes in the exported dataset and the trained model):
+
+```
+photos      dedupe, detect the face, record facts about each photo
+crops       face crop and face reference image
+gen         the teacher, N seeds per photo (the expensive step)
+post        grid snap, 128×128, palette
+scores      automatic checks, one JSON per pair
+reviews     accept, reject, or pick the best of N (SQLite)
+export      a frozen train / val / test split with a manifest
+```
+
+- **Recipes:** each run is a versioned settings file. Each stage's output is kept under the photo
+  and a hash of only the settings that stage uses, so a palette change does not regenerate, and
+  every version stays around to compare.
+- **A golden set:** about 50 hand-picked, varied photos (glasses, beards, age, skin tones, angles).
+  A recipe change runs there first, side by side with the previous recipe. The bulk set runs only
+  when a recipe wins.
+- **Automatic checks:** a face found in the output; the eyes and mouth where they are in the photo
+  (alignment matters for training); likeness by CLIP image similarity; skin tone kept; no
+  saturated magenta; how regular the pixel grid is (the grid finder above); background flatness;
+  and the 4-color knit preview.
+- **Review page:** a local page with the photo and its N candidates, keyboard driven. A second view
+  puts two recipes side by side on the golden set.
+
+### Steps
+
+1. **Pick the style:** run the candidate teachers on the golden set (SD1.5 img2img, SDXL with
+   LCM-LoRA, Pixa, and a cloud model on about 10 photos for reference), and choose by eye against
+   the reference portrait.
+2. **Factory skeleton:** recipes, the cached stages, the golden set, and the side-by-side view.
+3. **Grid snap and the automatic checks,** with thresholds tuned on about 100 pairs reviewed by
+   hand.
+4. **Bulk run on the 3080:** 2–5k photos with 4 seeds each, filtered automatically, then the
+   borderline ones reviewed.
+5. **A first student** (a pix2pix / U-Net generator) trained on the imperfect dataset. Its failures
+   show which data problems matter; back to step 3.
+6. **Export to ONNX** and wire it in behind the portrait button. Host the weights outside git.
+
+Open questions: commercial or non-commercial use (it decides the photo set: FFHQ and the celebrity
+photos tested so far are both non-commercial), and whether the 3080 is reachable from the
+development machine or runs scripts by hand.
