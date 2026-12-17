@@ -1164,6 +1164,13 @@ const init = () => {
   // a stroke ends wherever the button is released
   window.addEventListener('mouseup', handleCanvasMouseUp)
   updateToolUI()
+  // toolbar buttons don't keep the focus when clicked: no focus ring, and Space or Enter later
+  // doesn't press the last one again (fields in the panes still take it)
+  for (const bar of document.querySelectorAll<HTMLElement>('.toolbar'))
+    bar.addEventListener('mousedown', (e) => {
+      const t = e.target as HTMLElement
+      if (t.closest('button') && !t.closest('input, select, textarea')) e.preventDefault()
+    })
 
   document.addEventListener('click', () => {
     toggleGallery(false)

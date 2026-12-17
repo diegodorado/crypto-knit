@@ -921,6 +921,10 @@ $canvas-bottom: $status-height + 16px
 
 
 .toolbar
+  // never a focus ring on the toolbars' buttons
+  button
+    &:focus, &:focus-visible
+      outline: none
   padding: 0
   position: absolute
   top: 0
