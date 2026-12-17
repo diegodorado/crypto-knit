@@ -26,6 +26,6 @@ export interface Machine {
   readonly connected: boolean
   connect(port: SerialPort): Promise<void>
   disconnect(): Promise<void>
-  /** Passap: streams the pattern. Brother: makes it available for the KM to load. */
+  /** Passap E6000: streams the pattern. Brother: makes it available for the KM to load. */
   send(pattern: KnitPattern): Promise<void>
 }

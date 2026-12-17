@@ -1,9 +1,10 @@
 import type { KnitPattern, Machine, StatusFn } from './types.ts'
 
-/** Passap: the pattern is pushed as one text message at 1200 baud, even parity. */
+/** Passap E6000: the pattern is pushed as one text message at 1200 baud, even parity. */
 export class Passap implements Machine {
+  // the id is what's saved as the chosen machine: kept as it was
   readonly id = 'passap'
-  readonly name = 'Passap'
+  readonly name = 'Passap E6000'
   readonly shortName = 'PSP'
   readonly serialOptions: SerialOptions = {
     baudRate: 1200,
@@ -22,7 +23,7 @@ export class Passap implements Machine {
   async connect(port: SerialPort) {
     await port.open(this.serialOptions)
     this.port = port
-    this.status('Passap connected')
+    this.status(`${this.name} connected`)
   }
 
   async disconnect() {

@@ -3,7 +3,7 @@
 //   In the machine: what it is known to have (pulled with 552, or last loaded from here); Pull
 //   To send: the memory as it will be after loading (the draft: the canvas is one of its
 //            patterns), each pattern marked against the machine; Load (551), then knitting
-// A machine without a memory to pull (Passap) has Connection and a plain Send.
+// A machine without a memory to pull (the Passap E6000) has Connection and a plain Send.
 import { Brother, type BrotherEvent } from './machines/brother.ts'
 import {
   bytesNeeded,

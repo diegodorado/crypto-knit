@@ -5,7 +5,7 @@ machines over Web Serial (Chrome only).
 
 Supported machines, picked from the toolbar:
 
-- **Passap**: the pattern is streamed at 1200 baud.
+- **Passap E6000**: the pattern is streamed at 1200 baud.
 - **Brother KH-930 / 940 / 950i / 965i / 970**: the app emulates the FB-100 floppy drive at
   9600 baud, and the machine loads the pattern with its own "load from disk" command. See
   [src/machines/brother/PROTOCOL.md](src/machines/brother/PROTOCOL.md).
@@ -59,7 +59,7 @@ browser, datasets, teacher models): [docs/portrait-to-pixel-art.md](docs/portrai
 
 ### Machines
 
-- [ ] Passap: the message sent to the machine starts with a fixed `4` (`src/machines/passap.ts`).
+- [ ] Passap E6000: the message sent to the machine starts with a fixed `4` (`src/machines/passap.ts`).
       It is unknown whether that is the number of colors or a fixed format code. Verify it on
       the hardware with a 2- and 3-color pattern. If it is the color count, send the pattern's
       count instead.
