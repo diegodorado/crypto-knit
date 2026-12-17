@@ -1160,7 +1160,6 @@ const init = () => {
     e.stopPropagation()
     if (!sizePane.isOpen) newPattern()
   })
-  $('importOtherBtn').addEventListener('click', () => filepicker.click())
   $('importCancelBtn').addEventListener('click', cancelImport)
   // a stroke ends wherever the button is released
   window.addEventListener('mouseup', handleCanvasMouseUp)
