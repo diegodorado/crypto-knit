@@ -1,7 +1,8 @@
 # The page must never be served from a cache (the hosting's nginx kept the old page after a
-# deploy). Assets have hashed names, so they can be cached for good.
+# deploy). Nor the icons, whose names stay the same. Assets have hashed names, so they can be
+# cached for good.
 <IfModule mod_headers.c>
-  <FilesMatch "\.html$">
+  <FilesMatch "(\.html|^favicon\.png|^apple-touch-icon\.png)$">
     Header set Cache-Control "no-cache, no-store, must-revalidate"
   </FilesMatch>
   <If "%{REQUEST_URI} =~ m#/$#">
