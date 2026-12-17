@@ -1,6 +1,7 @@
 // A yes/no prompt in the app's own style (like "Clear the canvas?"), centered over whatever is
 // open, in place of the browser's confirm(). Enter or the button confirms; Escape, Cancel or a
 // click outside it cancels.
+import { escapeHtml as esc } from './util.ts'
 
 export interface AskOptions {
   title: string
@@ -9,7 +10,8 @@ export interface AskOptions {
   ok: string
 }
 
-const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&${{ '&': 'amp', '<': 'lt', '>': 'gt', '"': 'quot' }[c]};`)
+/** A prompt is open: what's under it doesn't take keys. */
+export const asking = () => document.querySelector('.modal.ask') !== null
 
 export function ask({ title, text, ok }: AskOptions): Promise<boolean> {
   return new Promise((resolve) => {

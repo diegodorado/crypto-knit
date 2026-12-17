@@ -1,6 +1,8 @@
 // Error numbers the knitting machine shows in its memo display while using the floppy drive
 // (KH-930/940 user guide pp. 164-165, "When using floppy disc drive"), with what each means when
 // this app is the drive.
+import { escapeHtml } from '../../util.ts'
+
 export interface DiscError {
   code: number
   /** What the manual says. */
@@ -68,12 +70,11 @@ export const PLAIN_E =
 
 /** "Got an error?" as a collapsible list, for the connect guide and the memory view. */
 export function discErrorsHtml(): string {
-  const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
   const rows = DISC_ERRORS.map(
     (e) =>
-      `<li><kbd>E</kbd><kbd>${e.code}</kbd><div><p>${esc(e.manual)}</p><p class="todo">${esc(e.todo)}</p></div></li>`,
+      `<li><kbd>E</kbd><kbd>${e.code}</kbd><div><p>${escapeHtml(e.manual)}</p><p class="todo">${escapeHtml(e.todo)}</p></div></li>`,
   ).join('')
   return `<details class="discErrors"><summary>Got an error on the machine?</summary>
     <p class="note">The machine shows an error number in the memo display (user guide pp. 164-165). To stop, turn the machine off.</p>
-    <ul>${rows}</ul><p class="note">${esc(PLAIN_E)}</p></details>`
+    <ul>${rows}</ul><p class="note">${escapeHtml(PLAIN_E)}</p></details>`
 }

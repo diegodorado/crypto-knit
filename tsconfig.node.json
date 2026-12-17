@@ -1,0 +1,8 @@
+{
+  // the tests and the CLI: run by Node, which strips the types; checked here
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": ["test", "scripts", "src/globals.d.ts"]
+}

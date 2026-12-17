@@ -9,9 +9,10 @@
 //   "CKY1"  u8 count  count × entry  u32 FNV-1a of all before
 //   entry:  u16 number, u32 stitch fingerprint (patternKey), u8 colors, u16 aspect × 1000,
 //           u16 picture width, u16 picture height, u8 track, u8 tracks, colors × rgb
+import { fnv1a } from '../../util.ts'
 import { patternKey, type PatternMeta } from './library.ts'
 import type { Pattern } from './pattern.ts'
-import { isPageModel, trackSize, type Model } from './track.ts'
+import { isPageModel, Track, trackSize, type Model } from './track.ts'
 
 /** Past 99 table entries of 7 bytes. */
 export const YARNS_AT = 704
@@ -36,11 +37,6 @@ interface Numbered extends Pattern {
   number: number
 }
 
-const fnv = (bytes: ArrayLike<number>, from: number, to: number) => {
-  let h = 0x811c9dc5
-  for (let i = from; i < to; i++) h = Math.imul(h ^ bytes[i], 0x01000193) >>> 0
-  return h
-}
 const fingerprint = (p: Pattern) => parseInt(patternKey(p).split('-')[1], 16)
 
 /**
@@ -76,9 +72,12 @@ export function writeYarns(
     count++
   }
   bytes[4] = count
-  u32(fnv(bytes, 0, bytes.length))
-  const end = reservedBytes(model, patterns.length)
-  out.fill(0, YARNS_AT, Math.min(end, out.length))
+  u32(fnv1a(bytes))
+  // never over pattern data: a memory built without the room (a full track of one tall pattern) gets no note
+  const dataStart = out.length - new Track(model, out).availableOffset()
+  if (YARNS_AT + bytes.length > dataStart) return out
+  const end = Math.min(reservedBytes(model, patterns.length), dataStart)
+  out.fill(0, YARNS_AT, end)
   out.set(bytes, YARNS_AT)
   return out
 }
@@ -117,7 +116,7 @@ export function readYarns(model: Model, data: Uint8Array, patterns: Numbered[]):
     })
     i += ENTRY_FIXED + 3 * colors
   }
-  if (i + CHECKSUM > d.length || u32(i) !== fnv(d, YARNS_AT, i)) return found
+  if (i + CHECKSUM > d.length || u32(i) !== fnv1a(d, YARNS_AT, i)) return found
   for (const e of entries) {
     const p = patterns.find((q) => q.number === e.number)
     // a pattern changed on the machine keeps its number but not its stitches: its note no longer applies

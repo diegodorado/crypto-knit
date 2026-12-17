@@ -2,6 +2,7 @@
 // - per pattern sent: the yarns, colors and stitch ratio, keyed by a fingerprint of the stitches,
 //   so a pattern pulled back from the machine (even renumbered) is shown with its real yarns;
 // - the last known memory image: pulled from the machine, or the track it finished loading.
+import { fromBase64, fnv1a, toBase64 } from '../../util.ts'
 import { readTrack, type Pattern } from './pattern.ts'
 import type { Track, Model } from './track.ts'
 
@@ -47,25 +48,13 @@ export function memoryStorage(): KeyValue {
 
 /** FNV-1a over size, stitches and memo: what the machine stores of a pattern, nothing else. */
 export function patternKey(p: Pattern): string {
-  let h = 0x811c9dc5
-  const add = (b: number) => (h = Math.imul(h ^ (b & 0xff), 0x01000193) >>> 0)
-  const add16 = (n: number) => {
-    add(n >> 8)
-    add(n)
-  }
-  add16(p.width)
-  add16(p.height)
-  for (let i = 0; i < p.width * p.height; i++) add(p.stitches[i] ? 1 : 0)
-  for (let i = 0; i < p.height; i++) add(p.memo?.[i] ?? 0)
-  return `${p.width}x${p.height}-${h.toString(16).padStart(8, '0')}`
+  const n = p.width * p.height
+  const bytes = new Uint8Array(4 + n + p.height)
+  bytes.set([p.width >> 8, p.width, p.height >> 8, p.height])
+  for (let i = 0; i < n; i++) bytes[4 + i] = p.stitches[i] ? 1 : 0
+  for (let i = 0; i < p.height; i++) bytes[4 + n + i] = p.memo?.[i] ?? 0
+  return `${p.width}x${p.height}-${fnv1a(bytes).toString(16).padStart(8, '0')}`
 }
-
-const toBase64 = (b: Uint8Array) => {
-  let s = ''
-  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000))
-  return btoa(s)
-}
-const fromBase64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0))
 
 export class MachineLibrary {
   private metaKey: string

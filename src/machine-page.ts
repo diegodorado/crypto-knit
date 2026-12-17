@@ -9,6 +9,7 @@ import { bytesNeeded, deletePattern, emptyMemory, freeBytes } from './machines/b
 import { hasUnloadedChanges, saveDraft, syncToDraft, working } from './brother-draft.ts'
 import { patternKey } from './machines/brother/library.ts'
 import { ask } from './ask.ts'
+import { escapeHtml as esc, fileStamp } from './util.ts'
 import { discErrorsHtml } from './machines/brother/errors.ts'
 import { inspectMemory, type Inspection, type StoredPattern } from './machines/brother/inspect.ts'
 import { fromSlots } from './machines/brother/pattern.ts'
@@ -66,7 +67,6 @@ const PREVIEW_W = 200
 const PREVIEW_H = 180
 const ROW_PREVIEW = 48
 
-const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
 const keys = (ks: string[]) => `<span class="keys">${ks.map((k) => `<kbd>${esc(k)}</kbd>`).join('')}</span>`
 const when = (iso: string) =>
   new Date(iso).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
@@ -443,7 +443,9 @@ export function createMachinePage(o: MachinePageOptions) {
          ${list(kg.steps)}
          ${kg.notes.map((x) => `<p class="note">${esc(x)}</p>`).join('')}
          ${l.alone ? '' : `<p class="note">To knit another pattern, pick its number on the machine as usual.</p>`}`
-      : `<p>${esc(g.select.text)} ${g.select.keys ? keys(g.select.keys) : ''}</p>`
+      : `<p>${esc(g.select?.text ?? 'Knit as usual.')} ${g.select?.keys ? keys(g.select.keys) : ''}</p>${
+          colors > 2 && g.doubleLength ? `<p class="note">${esc(g.doubleLength)}</p>` : ''
+        }`
     const steps: { done: boolean; html: string }[] = [
       {
         done: true,
@@ -532,7 +534,6 @@ export function createMachinePage(o: MachinePageOptions) {
     a.click()
     setTimeout(() => URL.revokeObjectURL(a.href), 1000)
   }
-  const stamp = (iso: string) => iso.replace(/[:.]/g, '-').slice(0, 19)
 
   const act = async (what: string, btn: HTMLElement) => {
     const m = machine!
@@ -626,13 +627,17 @@ export function createMachinePage(o: MachinePageOptions) {
         case 'downloadMachine': {
           const known = b!.library.memory()
           if (known)
-            download(`${b!.model.toLowerCase()}-memory-${stamp(known.at)}.dat`, known.data, 'application/octet-stream')
+            download(
+              `${b!.model.toLowerCase()}-memory-${fileStamp(known.at)}.dat`,
+              known.data,
+              'application/octet-stream',
+            )
           break
         }
         case 'downloadSend':
           if (w)
             download(
-              `${b!.model.toLowerCase()}-memory-${w.draft ? 'draft-' : ''}${stamp(w.at)}.dat`,
+              `${b!.model.toLowerCase()}-memory-${w.draft ? 'draft-' : ''}${fileStamp(w.at)}.dat`,
               w.data,
               'application/octet-stream',
             )

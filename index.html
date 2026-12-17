@@ -126,7 +126,7 @@
 
           <span id="cursor"></span>
           <canvas id="canvas"></canvas>
-          <canvas id="glslCanvas" width="1024" height="1024"></canvas>
+          <canvas id="knitCanvas" width="1024" height="1024"></canvas>
         </div>
       </div>
     </main>
@@ -175,16 +175,6 @@
       </div>
     </div>
 
-    <div id="clearModal" class="modal" hidden>
-      <div class="dialog" role="alertdialog" aria-labelledby="clearTitle">
-        <h2 id="clearTitle">Clear the canvas?</h2>
-        <p class="hint">Every stitch goes back to the background color (slot 1). You can undo it.</p>
-        <div class="actions">
-          <button id="clearCancelBtn">Cancel</button>
-          <button id="clearOkBtn" class="primary">Clear</button>
-        </div>
-      </div>
-    </div>
 
     <!-- the machine: connection, what is in it, what goes to it (src/machine-page.ts) -->
     <div id="machineModal" class="modal view" hidden>

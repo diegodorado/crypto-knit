@@ -7,7 +7,8 @@
     "start": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --experimental-transform-types --no-warnings test/brother-fdd.test.ts && node --experimental-transform-types --no-warnings test/brother-floppy.test.ts && node --experimental-transform-types --no-warnings test/pattern.test.ts && node --experimental-transform-types --no-warnings test/color.test.ts && node --experimental-transform-types --no-warnings test/portrait.test.ts && node --experimental-transform-types --no-warnings test/history.test.ts && node --experimental-transform-types --no-warnings test/pipeline.test.ts",
+    "test": "node --test --experimental-transform-types --no-warnings 'test/*.test.ts'",
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p tsconfig.node.json",
     "check": "biome check",
     "lint": "biome lint",
     "format": "biome format --write",
@@ -16,6 +17,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
+    "@types/node": "22",
     "dotenv-cli": "^7.3.0",
     "sass": "^1.69.6",
     "serialport": "^13.0.0",

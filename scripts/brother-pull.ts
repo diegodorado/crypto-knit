@@ -15,6 +15,7 @@ import { SerialPort } from 'serialport'
 import { BufferedLink } from '../src/serial.ts'
 import { FloppyEmulator } from '../src/machines/brother/fdd.ts'
 import { asciiArt, inspectMemory, type Inspection, type StoredPattern } from '../src/machines/brother/inspect.ts'
+import { fileStamp } from '../src/util.ts'
 import { readYarns, type Yarns } from '../src/machines/brother/yarns.ts'
 import { MODELS, type Model } from '../src/machines/brother/track.ts'
 import { DEFAULT_THREADS, encodeState, toRgba, validSize } from '../src/pattern.ts'
@@ -45,8 +46,7 @@ Models: ${MODELS.join(', ')}`)
 const model = args.model as Model
 if (!MODELS.includes(model)) fail(`Unknown model ${model}; one of ${MODELS.join(', ')}`)
 mkdirSync(args.out!, { recursive: true })
-const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
-const base = join(args.out!, `${model.toLowerCase()}-${stamp}`)
+const base = join(args.out!, `${model.toLowerCase()}-${fileStamp()}`)
 
 function fail(message: string): never {
   console.error(`\n✗ ${message}`)

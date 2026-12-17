@@ -357,7 +357,7 @@ $status-height: 28px
           font-size: 24px
           vertical-align: middle
 
-// yarn match dialog, over everything
+// dialogs and the full-page views, over everything
 .modal
   position: fixed
   inset: 0
@@ -374,7 +374,7 @@ $status-height: 28px
       max-height: none
       height: 100%
       border: none
-      &.connect, &.memory
+      &.memory
         width: min(760px, 100%)
   display: flex
   align-items: center
@@ -429,22 +429,14 @@ $status-height: 28px
     box-sizing: border-box
   // title and buttons on one row, so the two stages get the height
   // the buttons stay in view at the bottom while the dialog scrolls
-  .import > .actions
+  .import > .actions, .dialog.memory > .actions
     position: sticky
     bottom: -20px
     margin: 16px -20px -20px
     padding: 12px 20px
     background: #111
     border-top: 1px solid #333
-  // Brother connect guide: numbered steps, the one to do now bright, the rest dimmed
-  .dialog.connect
-    > .actions
-      position: sticky
-      bottom: -20px
-      margin: 16px -20px -20px
-      padding: 12px 20px
-      background: #111
-      border-top: 1px solid #333
+  // numbered steps, the one to do now bright, the rest dimmed
   ol.guide
     counter-reset: step
     list-style: none
@@ -525,13 +517,6 @@ $status-height: 28px
     margin-right: auto
   // machine memory: the pull box, a summary, then one card per stored pattern
   .dialog.memory
-    > .actions
-      position: sticky
-      bottom: -20px
-      margin: 16px -20px -20px
-      padding: 12px 20px
-      background: #111
-      border-top: 1px solid #333
     p
       margin: 0 0 6px
       font-size: 15px
@@ -562,24 +547,9 @@ $status-height: 28px
         height: 100%
         background: #38ee88
         transition: width 0.2s
-    ol.guide.pull > li
-      border-top: none
-      padding-top: 4px
-  .linkBox, .stateBox, .addBox, .memSummary
-    padding: 10px 0
-    border-top: 1px solid #333
-    p
-      margin: 4px 0
-  .linkBox h3
-    margin: 0 0 4px
-    font-size: 16px
-  .stateBox.draft
-    color: #ffcc55
   .warn
     color: #ffcc55
   li.memPattern
-    &.selected h3
-      color: #38ee88
     &.onCanvas
       background: #1a1a1a
     canvas[data-act-open]
@@ -629,15 +599,6 @@ $status-height: 28px
       .swatch
         width: 16px
         height: 16px
-  #connectTrouble
-    p
-      margin: 4px 0
-    .error
-      color: #ff5555
-      opacity: 1
-    .trace code
-      font: inherit
-      opacity: 0.8
   // two stages stacked, each a preview beside its controls
   .stage
     display: flex
@@ -896,7 +857,7 @@ $canvas-bottom: $status-height + 16px
   height: 100%
   image-rendering: pixelated
   opacity: 0
-#glslCanvas
+#knitCanvas
   top: 0
   left: 0
   pointer-events: none
@@ -929,7 +890,7 @@ $canvas-bottom: $status-height + 16px
       content: ""
       height: 48px
 
-  button, label, .canvasSize
+  button, label
     text-align: center
     font-size: 32px
     flex: 1
@@ -949,8 +910,6 @@ $canvas-bottom: $status-height + 16px
         border: 2px dashed #fff
         height: 44px
 
-  .canvasSize
-    font-size: 20px
   input[type="file"] 
     display: none
 
@@ -982,7 +941,7 @@ $canvas-bottom: $status-height + 16px
     p.todo
       opacity: 0.7
 
-// a view's title with its inner tabs (the machine page: Send & knit, Memory)
+// a view's title, with what is chosen there (the machine page: its machine)
 .modal .viewHead
   display: flex
   align-items: center
@@ -991,19 +950,6 @@ $canvas-bottom: $status-height + 16px
   margin-bottom: 12px
   h2
     margin: 0
-  .subTabs
-    display: flex
-    gap: 4px
-    button
-      border-color: transparent
-      opacity: 0.6
-      &:hover
-        opacity: 1
-      &.selected
-        opacity: 1
-        background: #111
-        color: #fafafa
-        border-color: #fafafa
 
 // the import view before there's an image
 .modal .emptyState
@@ -1026,21 +972,6 @@ $canvas-bottom: $status-height + 16px
   color: #fafafa
   font: 16px Inconsolata
   cursor: pointer
-
-// Passap: connect, then send
-#sendBody
-  .linkBox
-    padding: 10px 0
-    border-top: 1px solid #333
-  p
-    margin: 0 0 8px
-  .ok
-    color: #38ee88
-  .warn
-    color: #ffcc55
-  .do
-    display: flex
-    gap: 12px
 
 // the machine page: three sections, Connection, In the machine, To send
 .modal .dialog.machine

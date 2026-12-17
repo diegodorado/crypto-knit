@@ -134,7 +134,7 @@ function testFromSlots() {
   // 3 colors, even though only 2 are used: 3 passes per row, highest color first
   const three = fromSlots(3, 2, [0, 2, 2, 1, 0, 0], 3)
   assert.equal(three.height, 6)
-  assert.deepEqual([...three.memo!], [3, 2, 1, 3, 2, 1])
+  assert.deepEqual(Array.from(three.memo!), [3, 2, 1, 3, 2, 1])
   // row [0,2,2] → color 3, 2, 1 passes; row [1,0,0] the same
   assert.deepEqual([...three.stitches], [0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1])
   assert.ok(three.doubleLength)

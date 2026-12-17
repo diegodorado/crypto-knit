@@ -733,6 +733,30 @@ async function testYarnsInMemory() {
   assert.ok(t.size - t.availableOffset() >= reservedBytes(model, n))
 }
 
+/** The canvas sent alone, over as many tracks as it needs: each track notes its yarns if it has room. */
+async function testYarnsSentAlone() {
+  const model = 'KH-940'
+  const brother = new Brother(() => {}, model, memoryStorage())
+  const { port, km, close } = fakePort(model)
+  await brother.connect(port)
+  // tall enough for 2 tracks: the first full to the brim, the second with room
+  const tall = { ...picture(200, 400, 4), threads: ['#101010', '#202020', '#303030', '#404040'], aspect: 1.2 }
+  await brother.send(tall)
+  const first = await km.loadTrack(1)
+  const second = await km.loadTrack(2)
+  await brother.disconnect()
+  close()
+  for (const t of [first, second]) {
+    const stored = inspectMemory(model, t.data).patterns
+    assert.deepEqual(inspectMemory(model, t.data).problems, [])
+    const noted = readYarns(model, t.data, stored).get(901)
+    const room = t.size - t.availableOffset() >= reservedBytes(model, 1)
+    if (room) assert.deepEqual(noted?.threads, tall.threads)
+    else assert.equal(noted, undefined)
+  }
+  assert.ok(readYarns(model, second.data, inspectMemory(model, second.data).patterns).has(901))
+}
+
 /** The canvas as a numbered pattern of the draft: added, changed in place, a new one, found again. */
 async function testCanvasDraft() {
   const brother = new Brother(() => {}, 'KH-940', memoryStorage())
@@ -816,6 +840,7 @@ for (const t of [
   testBrotherLoadMemory,
   testCanvasDraft,
   testYarnsInMemory,
+  testYarnsSentAlone,
 ]) {
   const start = Date.now()
   await t()

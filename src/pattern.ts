@@ -1,6 +1,7 @@
 // The pattern model: a grid of palette slots (0..colors-1) plus the yarn color of each slot.
 // The canvas is only a view of it.
 import UPNGModule from '@pdf-lib/upng'
+import { fromBase64, toBase64Url } from './util.ts'
 import { type Oklab, hexToOklab, hexToOklch, hexToRgb, oklabDistance, oklabToRgb, rgbToOklab } from './color.ts'
 
 // node loads the commonjs build, whose default export ends up under .default
@@ -278,14 +279,6 @@ const unpack = (bytes: Uint8Array, n: number) =>
 
 const transform = async (data: Uint8Array, stream: CompressionStream | DecompressionStream) =>
   new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(stream)).arrayBuffer())
-
-const toBase64Url = (bytes: Uint8Array) =>
-  btoa(String.fromCharCode(...bytes))
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '')
-
-const fromBase64 = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))
 
 export async function encodeState({ width, height, aspect, cells, threads, colors }: PatternState): Promise<string> {
   const data = await transform(pack(cells), new CompressionStream('deflate-raw'))

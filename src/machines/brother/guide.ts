@@ -20,10 +20,10 @@ export interface ModelGuide {
   saveText?: string
   /** Rough load time of a full track. */
   loadTime: string
-  /** After the beep: how to get to knitting. */
-  select: { text: string; keys?: string[] }
-  /** For 3 or 4 colors: DOUBLE LENGTH is set in the track on 930/940, by hand on the others. */
-  doubleLength: string
+  /** After the beep: how to get to knitting (where there's no `knit` guide). */
+  select?: { text: string; keys?: string[] }
+  /** For 3 or 4 colors, set by hand (on the 930/940 the load sets it). */
+  doubleLength?: string
   /** How to knit what was loaded, by its number of colors (the KH-930/940 user guide; others: their book). */
   knit?: (colors: number) => KnitGuide
 }
@@ -74,31 +74,18 @@ const knit930 = (colors: number): KnitGuide =>
         notes: ['The ribber is set up and cast on as you usually do for double bed jacquard.'],
       }
 
+/** The KH-930 and KH-940 work the same; only the memory (and so the load time) differs. */
+const KH930_940: Omit<ModelGuide, 'loadTime'> = {
+  socket: 'on the back of the machine, toward the right',
+  load: (n) => ['CE', '551', 'STEP', String(n), 'STEP'],
+  loadNote: 'Loading replaces the patterns 901 and up in the machine with the ones below.',
+  save: { keys: ['CE', '552', 'STEP'], confirm: ['STEP'] },
+  knit: knit930,
+}
+
 export const GUIDES: Record<Model, ModelGuide> = {
-  'KH-930': {
-    socket: 'on the back of the machine, toward the right',
-    load: (n) => ['CE', '551', 'STEP', String(n), 'STEP'],
-    loadNote: 'Loading replaces the patterns 901 and up in the machine with the ones below.',
-    save: { keys: ['CE', '552', 'STEP'], confirm: ['STEP'] },
-    loadTime: 'a few seconds',
-    select: {
-      text: 'The first pattern is set up on selector 2, centered on the needle bed; to knit another, pick its number on the machine as usual. Knit as usual.',
-    },
-    doubleLength: 'DOUBLE LENGTH is set for you.',
-    knit: knit930,
-  },
-  'KH-940': {
-    socket: 'on the back of the machine, toward the right',
-    load: (n) => ['CE', '551', 'STEP', String(n), 'STEP'],
-    loadNote: 'Loading replaces the patterns 901 and up in the machine with the ones below.',
-    save: { keys: ['CE', '552', 'STEP'], confirm: ['STEP'] },
-    loadTime: 'about 42 seconds',
-    select: {
-      text: 'The first pattern is set up on selector 2, centered on the needle bed; to knit another, pick its number on the machine as usual. Knit as usual.',
-    },
-    doubleLength: 'DOUBLE LENGTH is set for you.',
-    knit: knit930,
-  },
+  'KH-930': { ...KH930_940, loadTime: 'a few seconds' },
+  'KH-940': { ...KH930_940, loadTime: 'about 42 seconds' },
   'KH-950i': {
     socket: 'under the cover on top of the machine',
     before: { text: 'If the machine is in Mode 999, change to Mode 990:', keys: ['990', 'M'] },

@@ -4,8 +4,9 @@ import { GUIDES, type ModelGuide } from './brother/guide.ts'
 import { MachineLibrary, type KeyValue, type SavedMemory } from './brother/library.ts'
 import { buildTracks, fromSlots, verifyTracks } from './brother/pattern.ts'
 import { inspectMemory } from './brother/inspect.ts'
-import { readYarns } from './brother/yarns.ts'
+import { readYarns, writeYarns } from './brother/yarns.ts'
 import { MODELS, Track, isPageModel, type Model } from './brother/track.ts'
+import { DEFAULT_ASPECT } from '../pattern.ts'
 import type { KnitPattern, Machine, StatusFn } from './types.ts'
 
 export { MODELS as BROTHER_MODELS }
@@ -196,22 +197,30 @@ export class Brother implements Machine {
   async send(p: KnitPattern) {
     if (!this.fdd) throw new Error('Not connected')
     const pattern = fromSlots(p.width, p.height, p.indexes, p.colors)
-    const tracks = buildTracks(this.model, pattern)
-    // read every track back before the machine can ask for it
+    const built = buildTracks(this.model, pattern)
+    if (p.threads) {
+      this.library.rememberSent(built, {
+        threads: p.threads,
+        colors: p.colors,
+        aspect: p.aspect ?? DEFAULT_ASPECT,
+        width: p.width,
+        height: p.height,
+      })
+    }
+    // the yarns go in each track too, as in a memory loaded from the Machine page
+    const tracks = built.map((t) => {
+      const stored = inspectMemory(this.model, t.data).patterns
+      return new Track(
+        this.model,
+        writeYarns(this.model, t.data, stored, (q) => this.library.metaFor(q)),
+      )
+    })
+    // read every track back, as served, before the machine can ask for it
     verifyTracks(tracks, pattern)
     this.endPull()
     this.fdd.load(tracks)
     this.tracks = tracks
     this.servingMemory = false
-    if (p.threads) {
-      this.library.rememberSent(tracks, {
-        threads: p.threads,
-        colors: p.colors,
-        aspect: p.aspect ?? 1.5,
-        width: p.width,
-        height: p.height,
-      })
-    }
     const n = tracks.length
     const how = p.colors === 2 ? '2 colors, single bed' : `${p.colors} colors, double bed, ${p.colors} passes per row`
     this.status(`Ready (${how}): ${n} track${n > 1 ? 's' : ''}, checked. Now load track 1 on the machine`)

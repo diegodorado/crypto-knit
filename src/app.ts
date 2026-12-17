@@ -35,6 +35,7 @@ import './app.sass'
 import { Passap } from './machines/passap.ts'
 import { Brother, BROTHER_MODELS } from './machines/brother.ts'
 import type { KnitPattern, Machine, StatusLevel } from './machines/types.ts'
+import { ask, asking } from './ask.ts'
 import { createMachinePage } from './machine-page.ts'
 import { findInMemory, syncToDraft } from './brother-draft.ts'
 import {
@@ -94,12 +95,12 @@ const clamp = (val: number, min: number, max: number) => Math.max(min, Math.min(
 
 // get all required html elements
 const canvas = $<HTMLCanvasElement>('canvas')
-const glslCanvas = $<HTMLCanvasElement>('glslCanvas')
+const knitCanvas = $<HTMLCanvasElement>('knitCanvas')
 const cursor = $('cursor')
 const ctx = getContext(canvas)
 
 // the knitted look over the drawing canvas
-const knitView = new KnitRenderer(glslCanvas)
+const knitView = new KnitRenderer(knitCanvas)
 const filepicker = $<HTMLInputElement>('filepicker')
 const serialBtn = $('serialBtn')
 const importViewBtn = $('importViewBtn')
@@ -194,12 +195,12 @@ const drawPattern = (context: CanvasRenderingContext2D, shown = shownThreads()) 
   context.putImageData(image, 0, 0)
 }
 
-const updateTextureUniform = () => knitView.draw(canvas)
+const drawKnit = () => knitView.draw(canvas)
 
 /** Redraw the canvas (and the knit preview) from the pattern. */
 const render = () => {
   drawPattern(ctx)
-  updateTextureUniform()
+  drawKnit()
 }
 
 const shownThreads = () => previewThreads ?? threads
@@ -334,7 +335,7 @@ const handleCanvasMouseLeave = () => {
  * The last imported image, kept until the first stroke: resizing, cropping and the import
  * pipeline's knobs redraw it instead of resampling the cells (no detail lost).
  */
-let importedImage: {
+interface Held {
   image: HTMLImageElement | HTMLCanvasElement
   /** The palette from the last pipeline run; kept when only the size or crop changes. */
   colors: ImageColors
@@ -348,7 +349,8 @@ let importedImage: {
   detection: Detection | null
   /** Why there is no detection: still loading, or what went wrong. */
   detectionNote?: string
-} | null = null
+}
+let importedImage: Held | null = null
 
 const imageSize = (image: HTMLImageElement | HTMLCanvasElement) =>
   image instanceof HTMLImageElement ? [image.naturalWidth, image.naturalHeight] : [image.width, image.height]
@@ -383,8 +385,6 @@ const rasterizeView = (
   tmpCtx.drawImage(source, 0, 0, sw, sh, 0, 0, imageW, imageH)
   return tmpCtx.getImageData(0, 0, w, h).data
 }
-
-type Held = NonNullable<typeof importedImage>
 
 /** A 0..1 mask as the alpha channel of an RGBA image (so it can be averaged down like one). */
 const maskToRgba = (mask: Float32Array) => {
@@ -771,7 +771,7 @@ interface Snapshot {
   cells: Uint8Array
   threads: string[]
   colors: number
-  held: typeof importedImage
+  held: Held | null
   /** The memory pattern number the canvas was (Brother), so undo puts it back as that one. */
   editing: number | null
 }
@@ -781,7 +781,7 @@ const undoHistory = new History<Snapshot>()
 let strokeBefore: Snapshot | null = null
 
 /** A copy of the held image record: crop and colors are changed in place while it's held. */
-const copyHeld = (h: typeof importedImage) =>
+const copyHeld = (h: Held | null) =>
   h
     ? {
         ...h,
@@ -827,7 +827,7 @@ const restore = (s: Snapshot) => {
 /** Undo (or redo); not while resizing or in the middle of a stroke. */
 const stepHistory = (redo: boolean) => {
   // not inside a dialog: the import dialog has its own Cancel
-  if (sizeStart || mouseDown || !clearModal.hidden || view !== 'draw') return
+  if (sizeStart || mouseDown || asking() || view !== 'draw') return
   closeThreadPicker()
   const s = redo ? undoHistory.redo(snapshot()) : undoHistory.undo(snapshot())
   if (s) restore(s)
@@ -836,21 +836,17 @@ const stepHistory = (redo: boolean) => {
 
 // --- clear: every stitch to slot 0, after a confirmation; one undo step
 
-const clearModal = $('clearModal')
-
-const openClearPrompt = () => {
+const askClear = async () => {
   closeThreadPicker()
-  clearModal.hidden = false
-  // Enter confirms, Escape cancels
-  $('clearOkBtn').focus()
-}
-
-const closeClearPrompt = () => {
-  clearModal.hidden = true
+  const ok = await ask({
+    title: 'Clear the canvas?',
+    text: 'Every stitch goes back to the background color (slot 1). You can undo it.',
+    ok: 'Clear',
+  })
+  if (ok) clearCanvas()
 }
 
 const clearCanvas = () => {
-  closeClearPrompt()
   checkpoint()
   cells = new Uint8Array(width * height)
   // nothing of the image is left to redraw
@@ -945,7 +941,7 @@ const onDownloadClick = () => {
   downloadDataUrl('pattern.png', tmp.toDataURL())
 }
 
-const onExportClick = () => downloadDataUrl('knit.jpg', glslCanvas.toDataURL('image/jpeg', 1.0))
+const onExportClick = () => downloadDataUrl('knit.jpg', knitCanvas.toDataURL('image/jpeg', 1.0))
 
 const onShareClick = async () => {
   await saveStateNow()
@@ -1074,7 +1070,7 @@ const tryConnectSerial = async () => {
   for (let i = 0; i < ports.length; i++) {
     try {
       await machine.connect(ports[i])
-      // exit if connected succesfully
+      // connected: stop trying the others
       break
     } catch {
       // silently ignore
@@ -1625,7 +1621,7 @@ const closeImportDialog = () => {
   viewClosed('import')
 }
 
-// ---- views: drawing, and full-page views over it, opened from the left toolbar ----
+// ---- views: drawing, and full-page views over it, opened from the right toolbar ----
 
 type ViewId = 'draw' | 'import' | 'machine'
 const VIEWS: ViewId[] = ['draw', 'import', 'machine']
@@ -2064,19 +2060,13 @@ const init = () => {
     EXPORT_ACTIONS[li.dataset.action!]?.()
   })
   brushMenu.innerHTML = BRUSH_SIZES.map((n) => `<button data-size="${n}">${n}</button>`).join('')
-  const mac = /Mac|iPhone|iPad/.test(navigator.platform)
+  const mac = /Mac|iPhone|iPad/.test(navigator.userAgent)
   undoBtn.dataset.tooltip = `Undo (${mac ? '⌘Z' : 'Ctrl+Z'})`
   redoBtn.dataset.tooltip = `Redo (${mac ? '⇧⌘Z' : 'Ctrl+Shift+Z'})`
   $('clearBtn').addEventListener('click', (e) => {
     e.stopPropagation()
-    if (!sizeStart) openClearPrompt()
+    if (!sizeStart) askClear()
   })
-  clearModal.addEventListener('click', (e) => {
-    e.stopPropagation()
-    if (e.target === clearModal) closeClearPrompt()
-  })
-  $('clearCancelBtn').addEventListener('click', closeClearPrompt)
-  $('clearOkBtn').addEventListener('click', clearCanvas)
   undoBtn.addEventListener('click', () => stepHistory(false))
   redoBtn.addEventListener('click', () => stepHistory(true))
   updateHistoryUI()
@@ -2192,10 +2182,6 @@ const init = () => {
   })
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return
-    if (!clearModal.hidden) {
-      closeClearPrompt()
-      return
-    }
     if (machinePage.isOpen) {
       machinePage.close()
       return
@@ -2225,7 +2211,6 @@ const init = () => {
   const resizeObserver = new ResizeObserver(onResize)
   resizeObserver.observe(canvas, { box: 'content-box' })
 
-  // Add event listeners for canvas
   canvas.addEventListener('mousedown', handleCanvasMouseDown, false)
   canvas.addEventListener('mouseup', handleCanvasMouseUp, false)
   canvas.addEventListener('mousemove', handleCanvasMouseMove, false)
@@ -2374,7 +2359,7 @@ const init = () => {
         stepHistory(e.code === 'KeyY' || e.shiftKey)
         return
       }
-      if (!clearModal.hidden || view !== 'draw') return
+      if (asking() || view !== 'draw') return
       const digit = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code)
       if (digit !== -1 && digit < colors) changePaletteIndex(digit)
       else if (e.code === 'KeyP') setTool('pencil')
@@ -2386,7 +2371,6 @@ const init = () => {
   )
 
   tryLoadState().then(bindCanvas)
-  // after a pull the canvas is whichever pulled pattern has its stitches, if any
   // pulled: the canvas is the same pattern if the machine has it, else its first one
   for (const b of brothers) {
     b.listen((e) => {
@@ -2398,14 +2382,11 @@ const init = () => {
   // a reload keeps the view (import needs its image, which isn't kept)
   const start = viewFromUrl()
   if (start !== 'import') setView(start, false)
-
-  // deshabilitar click derecho ( menu contextual)
-  // window.oncontextmenu = (ev) => ev.preventDefault()
 }
 
 const onResize = () => {
   updateCursorSize()
-  updateTextureUniform()
+  drawKnit()
 }
 
 init()
