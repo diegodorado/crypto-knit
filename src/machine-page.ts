@@ -5,7 +5,16 @@
 //            patterns), each pattern marked against the machine; Load (551), then knitting
 // A machine without a memory to pull (Passap) has Connection and a plain Send.
 import { Brother, type BrotherEvent } from './machines/brother.ts'
-import { bytesNeeded, deletePattern, emptyMemory, freeBytes, numberAfterDelete } from './machines/brother/compose.ts'
+import {
+  bytesNeeded,
+  deletePattern,
+  emptyMemory,
+  freeBytes,
+  type MemoryPattern,
+  numberAfterDelete,
+  patternsIn,
+  replacePattern,
+} from './machines/brother/compose.ts'
 import { hasUnloadedChanges, saveDraft, syncToDraft, working } from './machines/brother/draft.ts'
 import { patternKey } from './machines/brother/library.ts'
 import { ask } from './ask.ts'
@@ -416,6 +425,7 @@ export function createMachinePage(o: MachinePageOptions) {
         <div class="do">
           <button data-act="open" data-pattern="${i}" ${canOpen ? '' : `disabled title="The editor takes 8 to 200 stitches by 8 to 400 rows"`}>Edit</button>
           <button data-act="delete" data-number="${p.number}">Delete</button>
+          ${state === 'changed' ? `<button data-act="restore" data-number="${p.number}" class="quiet" title="Back to what the machine has">Restore</button>` : ''}
         </div>
       </div></li>`
   }
@@ -596,6 +606,28 @@ export function createMachinePage(o: MachinePageOptions) {
           const p = n === null ? undefined : shown.machine?.patterns.find((q) => q.number === n)
           if (p) openPattern(p, b!, true)
           else showFirst(b!)
+          break
+        }
+        case 'restore': {
+          const p = shown.machine?.patterns.find((q) => q.number === number)
+          if (!p) break
+          if (
+            !(await ask({
+              title: `Restore pattern ${number}?`,
+              text: 'It goes back to what the machine has; the changes made to it here are lost.',
+              ok: 'Restore',
+            }))
+          )
+            break
+          // the canvas's latest strokes go into the draft first, so none lands after the restore
+          o.flush()
+          const data = replacePattern(b!.model, working(b!)!.data, number, p).data
+          // nothing else changed: no draft at all, as after Discard
+          const key = (ps: MemoryPattern[]) => ps.map((q) => `${q.number}:${patternKey(q)}`).join()
+          if (key(patternsIn(b!.model, data)) === key(shown.machine!.patterns)) b!.library.clearDraft()
+          else saveDraft(b!, data)
+          // the canvas showing it follows
+          if (o.editing() === number) openPattern(p, b!, true)
           break
         }
         case 'add': {
