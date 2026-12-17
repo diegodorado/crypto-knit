@@ -1,4 +1,4 @@
-# Brother KH-930/940 manuals: what the app relies on
+# Brother KH-930/940 and KR-830 manuals: what the app relies on
 
 Notes from December 2026 on the parts of Brother's manuals that crypto-knit's Brother support is
 built on. They are written in our own words, with page references so the original can be checked.
@@ -9,7 +9,7 @@ locally in `data/`, which git ignores.
 | --- | --- | --- |
 | KH-930/940 user guide | `data/brother_kh930-kh940_user_guide.pdf` | printed page; the PDF page is 6 more |
 | KH-940 service manual | `data/brother_kh940service_manual_.pdf` | section number, and PDF page |
-| KR-830 ribber manual (Spanish) | `data/manual-brother-ribber-kr830-es.pdf` | not used by the app yet |
+| KR-830 ribber manual (Spanish) | `data/manual-brother-ribber-kr830-es.pdf` | printed page; the PDF page is 1 more |
 
 The OCR text is in `data/text/`, with one `## PDF page N` heading per page. Prose reads well;
 diagrams, key pictures and tables come out garbled, so check those in the PDF.
@@ -92,3 +92,40 @@ Typed like the floppy commands: `CE`, the number, `STEP`.
 
 The test patterns are a quick way to check the needle selection without the app or a cable.
 Don't run 888 on a machine whose patterns aren't saved somewhere.
+
+## The KR-830 ribber (ribber manual, in Spanish)
+
+The ribber ("suplemento de punto elástico") is the second needle bed that double-bed knitting
+needs, so 3 and 4 colors depend on it.
+
+**What this manual doesn't cover:** it is written for pairing the KR-830 with the KH-820 and
+KH-830 (its tension tables, p. 9, and the carriage jam steps, p. 43, name those models and the
+KH-800 and KH-588). It says nothing about double-bed jacquard or knitting with several colors. So
+the app's 3–4 color steps (`knit930` in `src/machines/brother/guide.ts`) come from the KH-930/940
+user guide, not from here, and the ribber's settings for color work still need checking against
+an English KR-830 or KR-850 manual.
+
+What it does cover:
+
+- **Fitting it** (pp. 3–8): clamp the machine, fit the two brackets into the ends of the main bed
+  and screw them on, slide the ribber carriage onto its rail from the left, then join the two
+  carriages with the connecting arm. Lowering and removing it: p. 12.
+- **Its controls** (pp. 9–11):
+  - tension dial 0–8 in thirds, 0 tightest;
+  - needle positions A (out of work), B (working), D (returns to B on the next pass) and E (holding);
+  - the half-pitch lever: **P** puts the ribber needles opposite the main bed's, **H** between them;
+  - the racking indicator, which shifts the ribber sideways for racked patterns;
+  - the support levers, which lower the ribber one step (to pick up dropped stitches) or two (to
+    knit on the main bed alone without taking it off, p. 44).
+- **Stitches** (pp. 15–34), each with the main and ribber carriage settings and a needle layout:
+  - 1×1 rib (p. 15), 2×2 rib (p. 19) and full-needle rib for fine yarn (p. 22);
+  - circular knitting, a seamless tube (p. 25), and the "U" fabric wider than 200 needles, joined
+    on one side only (p. 27);
+  - fisherman's rib (p. 28), English rib (tuck on both beds, p. 29) and racked English rib (p. 32).
+- **Shaping and fixing** (pp. 35–43): increasing and decreasing at the edges, partial knitting,
+  turning rib into plain knitting and back by moving stitches between beds, binding off, picking
+  up dropped stitches, and freeing a jammed carriage.
+- **Care** (p. 45): brush off the lint, wipe with a lightly oiled cloth, and use silicone spray
+  on the carriage back, the bed rails and the needle butts.
+
+The tension tables (p. 9) are mostly unreadable in the OCR: read them in the PDF.
