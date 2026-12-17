@@ -1070,6 +1070,21 @@ $canvas-bottom: $status-height + 16px
     padding: 10px 14px
     border-left: 2px solid #38ee88
     background: #161616
+    // the knitting steps after a load: a plain numbered list inside the guide's step
+    ol.knitSteps
+      margin: 6px 0 8px
+      padding-left: 22px
+      list-style: decimal
+      li
+        display: list-item
+        padding: 3px 0
+        border: none
+        font-size: 14px
+        line-height: 1.4
+        &::before
+          content: none
+    .before
+      color: #ffcc55
   // what is in the machine, compact
   ul.memRows
     margin: 4px 0 8px

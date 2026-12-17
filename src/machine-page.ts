@@ -422,6 +422,17 @@ export function createMachinePage(o: MachinePageOptions) {
     }
     const first = l.loaded.includes(1)
     const all = l.loaded.length >= l.tracks
+    // what gets knitted: the canvas sent alone, else the memory's first pattern (the selected one)
+    const knitting = l.alone ? null : shown.send?.patterns.find((p) => p.stitches.length)
+    const colors = l.alone ? o.getPattern().colors : knitting ? (knitting.slots ? knitting.colors : 2) : 2
+    const kg = g.knit?.(colors)
+    const list = (items: string[]) => `<ol class="knitSteps">${items.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>`
+    const knitStep = kg
+      ? `<p>${knitting ? `Pattern ${knitting.number}` : 'The pattern'} is set up on selector 2, centered on the needle bed, from row 1. <b>${esc(kg.title)}</b>:</p>
+         ${list(kg.steps)}
+         ${kg.notes.map((x) => `<p class="note">${esc(x)}</p>`).join('')}
+         ${l.alone ? '' : `<p class="note">To knit another pattern, pick its number on the machine as usual.</p>`}`
+      : `<p>${esc(g.select.text)} ${g.select.keys ? keys(g.select.keys) : ''}</p>`
     const steps: { done: boolean; html: string }[] = [
       {
         done: true,
@@ -429,7 +440,7 @@ export function createMachinePage(o: MachinePageOptions) {
       },
       {
         done: s.talking || first,
-        html: `<p>On the machine, type ${loadKeys(1)}</p>${g.loadNote ? `<p class="note">${esc(g.loadNote)}</p>` : ''}${
+        html: `${kg ? `<p class="before">Before, at the machine: ${kg.before.map(esc).join(' ')}</p>` : ''}<p>On the machine, type ${loadKeys(1)}</p>${g.loadNote ? `<p class="note">${esc(g.loadNote)}</p>` : ''}${
           !s.talking && !first && s.quiet ? `<p class="warn">Nothing from the machine yet. Check that it is on, the cable is in all the way, and type the command again.</p>` : ''
         }`,
       },
@@ -441,7 +452,7 @@ export function createMachinePage(o: MachinePageOptions) {
       },
       {
         done: false,
-        html: `<p>${esc(g.select.text)} ${g.select.keys ? keys(g.select.keys) : ''}</p>${l.tracks > 1 ? nextTracks(l, loadKeys) : ''}`,
+        html: `${knitStep}${l.tracks > 1 ? nextTracks(l, loadKeys) : ''}`,
       },
     ]
     const current = steps.findIndex((st) => !st.done)
