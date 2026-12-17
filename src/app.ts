@@ -10,6 +10,7 @@ import type { KnitPattern, Machine, StatusLevel } from './machines/types.ts'
 import { ask, asking } from './ask.ts'
 import { $, clamp, getContext } from './util.ts'
 import { createImportDialog } from './import-dialog.ts'
+import { createSizePane, type Sized } from './size-pane.ts'
 import { type Held, loadSettings, pipelineCells } from './import-image.ts'
 import { createMachinePage } from './machine-page.ts'
 import { CanvasLink } from './machines/brother/draft.ts'
@@ -20,18 +21,11 @@ import {
   sortByHue,
   pickThread,
   DEFAULT_ASPECT,
-  MAX_ASPECT,
-  MAX_HEIGHT,
-  MIN_ASPECT,
-  MAX_WIDTH,
-  MIN_SIZE,
   MIN_COLORS,
   NO_CROP,
   SLOTS,
-  type Crop,
   type ImageColors,
   brushRect,
-  cropCells,
   floodFill,
   stamp,
   strokeLine,
@@ -69,16 +63,6 @@ const yarnOkBtn = $('yarnOkBtn')
 const yarnCancelBtn = $('yarnCancelBtn')
 const canvasWrapper = $('canvasWrapper')
 const sizeBtn = $('sizeBtn')
-const sizePane = $('sizePane')
-const sizePresets = $('sizePresets')
-const widthRange = $<HTMLInputElement>('widthRange')
-const heightRange = $<HTMLInputElement>('heightRange')
-const widthNumber = $<HTMLInputElement>('widthNumber')
-const heightNumber = $<HTMLInputElement>('heightNumber')
-const aspectRange = $<HTMLInputElement>('aspectRange')
-const aspectNumber = $<HTMLInputElement>('aspectNumber')
-const sizeOkBtn = $('sizeOkBtn')
-const sizeCancelBtn = $('sizeCancelBtn')
 const statusEl = $('status')
 const patternInfo = $('patternInfo')
 const machineInfo = $('machineInfo')
@@ -240,7 +224,7 @@ const handleCanvasMouseDown = (ev: MouseEvent) => {
   if (ev.button !== 0) return
   moveCursor(ev)
   // no painting while resizing: cancel would throw the strokes away
-  if (sizeStart) return
+  if (sizePane.isOpen) return
   strokeBefore = snapshot()
   if (tool === 'fill') {
     if (floodFill(cells, width, height, x, y, paletteIndex)) commitDrawing()
@@ -358,13 +342,6 @@ const pickGalleryImage = (g: GalleryImage) => {
   importImage(g.thumbnail, g.title, () => setStatus(g.attribution), g.pixelated)
 }
 
-interface Sized {
-  cells: Uint8Array
-  width: number
-  height: number
-  aspect: number
-}
-
 /** The canvas keeps its width (CSS); its height follows the rows and the stitch ratio. */
 const layoutCanvas = () => {
   canvasWrapper.style.aspectRatio = `${width} / ${height * aspect}`
@@ -386,18 +363,6 @@ const setCanvasSize = (w: number, h: number, from: Omit<Sized, 'aspect'> = { cel
   height = h
   showSize()
   render()
-}
-
-/** Square sizes offered as one-click shortcuts, in the Size pane and the import dialog. */
-const SIZE_PRESETS = [32, 48, 64, 96, 128]
-
-const presetButtons = () =>
-  SIZE_PRESETS.map((n) => `<button data-preset="${n}" title="${n} × ${n} stitches">${n}</button>`).join('')
-
-/** Highlight the preset matching the current size, if any. */
-const markPreset = (root: HTMLElement) => {
-  for (const b of root.querySelectorAll<HTMLElement>('[data-preset]'))
-    b.classList.toggle('selected', width === height && Number(b.dataset.preset) === width)
 }
 
 /** Canvas resolution, size button and layout for the current width and height. */
@@ -475,7 +440,7 @@ const restore = (s: Snapshot) => {
 /** Undo (or redo); not while resizing or in the middle of a stroke. */
 const stepHistory = (redo: boolean) => {
   // not inside a dialog: the import dialog has its own Cancel
-  if (sizeStart || mouseDown || asking() || view !== 'draw') return
+  if (sizePane.isOpen || mouseDown || asking() || view !== 'draw') return
   closeThreadPicker()
   const s = redo ? undoHistory.redo(snapshot()) : undoHistory.undo(snapshot())
   if (s) restore(s)
@@ -985,8 +950,6 @@ const importDialog = createImportDialog({
   closeThreadPicker: () => closeThreadPicker(),
   setStatus: (m, level) => setStatus(m, level),
   drawPattern: (context, t) => drawPattern(context, t),
-  presetButtons: () => presetButtons(),
-  markPreset: (root) => markPreset(root),
 })
 
 // ---- views: drawing, and full-page views over it, opened from the right toolbar ----
@@ -1153,153 +1116,34 @@ const setupPaletteButton = (btn: HTMLElement, slot: number) => {
   btn.addEventListener('pointercancel', endDrag)
 }
 
-// --- size pane: width, height, stitch ratio and crop, with live preview. Everything is computed
-// from the pattern as it was when the pane opened, so going down and back up loses nothing.
-//
-// Crop cuts the edges of what you see. While an imported image is held it frames the image
-// (percent of it, lossless, the result is redrawn at width x height); otherwise it trims stitches
-// 1:1, and a negative amount adds an empty margin. Trimming stitches changes the size.
+// --- size pane (size-pane.ts): width, height, stitch ratio and crop, one undo step
 
-const SIDES = ['top', 'left', 'right', 'bottom'] as const
-/** Image crop: keep at least this percent of the image on each axis. */
-const MIN_IMAGE_KEEP = 10
-/** Image crop: up to this percent of the image added as margin on a side (white, as when zoomed out). */
-const MAX_IMAGE_MARGIN = 50
-/** Canvas crop: up to this many empty stitches added on a side. */
-const MAX_MARGIN = 50
-
-interface PaneStart extends Sized {
-  imageCrop: Crop | null
-  /** The whole state when the pane opened: one undo step if the change is applied. */
-  before: Snapshot
-}
-
-let sizeStart: PaneStart | null = null
-let paneCrop: Crop = { ...NO_CROP }
-
-const cropRanges = SIDES.map((side) => sizePane.querySelector<HTMLInputElement>(`.cropRange[data-side="${side}"]`)!)
-const cropNumbers = SIDES.map((side) => sizePane.querySelector<HTMLInputElement>(`.cropNumber[data-side="${side}"]`)!)
-
-/** Slider bounds for the crop, by mode. */
-const setCropBounds = () => {
-  const start = sizeStart!
-  SIDES.forEach((side, i) => {
-    const vertical = side === 'top' || side === 'bottom'
-    const [min, max] = importedImage
-      ? [-MAX_IMAGE_MARGIN, 100 - MIN_IMAGE_KEEP]
-      : [-MAX_MARGIN, (vertical ? start.height : start.width) - MIN_SIZE]
-    for (const input of [cropRanges[i], cropNumbers[i]]) {
-      input.min = `${min}`
-      input.max = `${max}`
-      input.step = '1'
-    }
-  })
-  $('cropTitle').textContent = importedImage
-    ? 'Crop · % of the image (− adds margin)'
-    : 'Crop · stitches (− adds margin)'
-}
-
-const showSizeValues = () => {
-  markPreset(sizePresets)
-  widthRange.value = widthNumber.value = `${width}`
-  heightRange.value = heightNumber.value = `${height}`
-  aspectRange.value = aspectNumber.value = `${aspect}`
-  SIDES.forEach((side, i) => (cropRanges[i].value = cropNumbers[i].value = `${paneCrop[side]}`))
-}
-
-const openSizePane = () => {
-  closeThreadPicker()
-  sizeStart = {
-    cells,
-    width,
-    height,
-    aspect,
-    imageCrop: importedImage ? { ...importedImage.crop } : null,
-    before: snapshot(),
-  }
-  paneCrop = importedImage ? { ...importedImage.crop } : { ...NO_CROP }
-  setCropBounds()
-  showSizeValues()
-  sizePane.hidden = false
-  // next to the button, moved up if it would go under the status bar
-  const statusTop = $('statusBar').getBoundingClientRect().top
-  sizePane.style.top = `${sizeBtn.offsetTop}px`
-  const overflow = sizePane.getBoundingClientRect().bottom - (statusTop - 8)
-  if (overflow > 0) sizePane.style.top = `${Math.max(0, sizeBtn.offsetTop - overflow)}px`
-  sizeBtn.classList.add('open')
-}
-
-const closeSizePane = () => {
-  sizeStart = null
-  sizePane.hidden = true
-  sizeBtn.classList.remove('open')
-}
-
-/** The start pattern with the canvas crop applied (no image held). */
-const croppedStart = () => cropCells(sizeStart!.cells, sizeStart!.width, sizeStart!.height, paneCrop)
-
-/** Redraw at w x h from the start pattern (or the held image) with the current crop. */
-const applyPane = (w: number, h: number) => {
-  if (importedImage) setCanvasSize(w, h)
-  else setCanvasSize(w, h, croppedStart())
-}
-
-const previewSize = (w: number, h: number) => {
-  if (!sizeStart) return
-  w = clamp(Math.round(w) || width, MIN_SIZE, MAX_WIDTH)
-  h = clamp(Math.round(h) || height, MIN_SIZE, MAX_HEIGHT)
-  if (w !== width || h !== height) applyPane(w, h)
-}
-
-const previewAspect = (a: number) => {
-  if (!sizeStart || !Number.isFinite(a)) return
-  setAspect(clamp(Math.round(a * 100) / 100, MIN_ASPECT, MAX_ASPECT))
-}
-
-const previewCrop = (side: (typeof SIDES)[number], value: number) => {
-  if (!sizeStart || !Number.isFinite(value)) return
-  const opposite = ({ top: 'bottom', bottom: 'top', left: 'right', right: 'left' } as const)[side]
-  const vertical = side === 'top' || side === 'bottom'
-  value = Math.round(value)
-  if (importedImage) {
-    // keep MIN_IMAGE_KEEP percent between this side and the opposite one
-    paneCrop[side] = clamp(value, -MAX_IMAGE_MARGIN, 100 - MIN_IMAGE_KEEP - paneCrop[opposite])
-    importedImage.crop = { ...paneCrop }
-    setCanvasSize(width, height)
-  } else {
-    // the trimmed size must stay within the allowed sizes
-    const full = vertical ? sizeStart.height : sizeStart.width
-    const max = vertical ? MAX_HEIGHT : MAX_WIDTH
-    const rest = full - paneCrop[opposite]
-    paneCrop[side] = clamp(value, Math.max(-MAX_MARGIN, rest - max), rest - MIN_SIZE)
-    // trimming changes the size: show the trimmed pattern 1:1
-    const c = croppedStart()
-    setCanvasSize(c.width, c.height, c)
-  }
-}
-
-const confirmSize = () => {
-  if (!sizeStart) return
-  const start = sizeStart
-  const cropChanged = importedImage
-    ? SIDES.some((s) => importedImage!.crop[s] !== start.imageCrop?.[s])
-    : SIDES.some((s) => paneCrop[s] !== 0)
-  const changed = width !== start.width || height !== start.height || aspect !== start.aspect || cropChanged
-  closeSizePane()
-  if (changed) {
-    undoHistory.push(start.before)
+const sizePane = createSizePane({
+  get width() {
+    return width
+  },
+  get height() {
+    return height
+  },
+  get aspect() {
+    return aspect
+  },
+  get cells() {
+    return cells
+  },
+  get held() {
+    return importedImage
+  },
+  setCanvasSize: (w, h, from) => setCanvasSize(w, h, from),
+  setAspect: (a) => setAspect(a),
+  closeThreadPicker: () => closeThreadPicker(),
+  snapshot: () => snapshot(),
+  committed: (before) => {
+    undoHistory.push(before)
     updateHistoryUI()
     saveState()
-  }
-}
-
-const cancelSize = () => {
-  if (!sizeStart) return
-  if (importedImage && sizeStart.imageCrop) importedImage.crop = sizeStart.imageCrop
-  setCanvasSize(sizeStart.width, sizeStart.height, sizeStart)
-  setAspect(sizeStart.aspect)
-  closeSizePane()
-}
+  },
+})
 
 const init = () => {
   // machine selection, on the machine page
@@ -1338,7 +1182,7 @@ const init = () => {
   redoBtn.dataset.tooltip = `Redo (${mac ? '⇧⌘Z' : 'Ctrl+Shift+Z'})`
   $('clearBtn').addEventListener('click', (e) => {
     e.stopPropagation()
-    if (!sizeStart) askClear()
+    if (!sizePane.isOpen) askClear()
   })
   undoBtn.addEventListener('click', () => stepHistory(false))
   redoBtn.addEventListener('click', () => stepHistory(true))
@@ -1377,7 +1221,7 @@ const init = () => {
   $('importNewBtn').addEventListener('click', () => finishImport(true))
   $('newBtn').addEventListener('click', (e) => {
     e.stopPropagation()
-    if (!sizeStart) newPattern()
+    if (!sizePane.isOpen) newPattern()
   })
   $('importOtherBtn').addEventListener('click', () => filepicker.click())
   $('importCancelBtn').addEventListener('click', cancelImport)
@@ -1408,7 +1252,7 @@ const init = () => {
     toggleColorsMenu(false)
     toggleExportMenu(false)
     // first Escape leaves the yarn editor, the next one closes the picker
-    if (sizeStart) cancelSize()
+    if (sizePane.isOpen) sizePane.cancel()
     else if (editingYarn) closeYarnEditor()
     else closeThreadPicker()
   })
@@ -1494,73 +1338,6 @@ const init = () => {
   })
   yarnOkBtn.addEventListener('click', confirmYarn)
   yarnCancelBtn.addEventListener('click', closeYarnEditor)
-
-  for (const range of [widthRange, heightRange]) range.max = `${range === widthRange ? MAX_WIDTH : MAX_HEIGHT}`
-  for (const input of [widthRange, heightRange, widthNumber, heightNumber]) input.min = `${MIN_SIZE}`
-  widthNumber.max = `${MAX_WIDTH}`
-  heightNumber.max = `${MAX_HEIGHT}`
-  for (const input of [aspectRange, aspectNumber]) {
-    input.min = `${MIN_ASPECT}`
-    input.max = `${MAX_ASPECT}`
-  }
-  aspectRange.addEventListener('input', () => {
-    previewAspect(Number(aspectRange.value))
-    aspectNumber.value = `${aspect}`
-  })
-  aspectNumber.addEventListener('change', () => {
-    previewAspect(Number(aspectNumber.value))
-    showSizeValues()
-  })
-  sizeBtn.addEventListener('click', (e) => {
-    e.stopPropagation()
-    if (sizeStart) cancelSize()
-    else openSizePane()
-  })
-  sizePane.addEventListener('click', (e) => e.stopPropagation())
-  sizePresets.innerHTML = presetButtons()
-  sizePresets.addEventListener('click', (e) => {
-    const n = Number((e.target as HTMLElement).closest<HTMLElement>('[data-preset]')?.dataset.preset)
-    if (!n) return
-    previewSize(n, n)
-    showSizeValues()
-  })
-  widthRange.addEventListener('input', () => {
-    previewSize(Number(widthRange.value), height)
-    widthNumber.value = `${width}`
-    markPreset(sizePresets)
-  })
-  heightRange.addEventListener('input', () => {
-    previewSize(width, Number(heightRange.value))
-    heightNumber.value = `${height}`
-    markPreset(sizePresets)
-  })
-  widthNumber.addEventListener('change', () => {
-    previewSize(Number(widthNumber.value), height)
-    showSizeValues()
-  })
-  heightNumber.addEventListener('change', () => {
-    previewSize(width, Number(heightNumber.value))
-    showSizeValues()
-  })
-  SIDES.forEach((side, i) => {
-    cropRanges[i].addEventListener('input', () => {
-      previewCrop(side, Number(cropRanges[i].value))
-      showSizeValues()
-    })
-    cropNumbers[i].addEventListener('change', () => {
-      previewCrop(side, Number(cropNumbers[i].value))
-      showSizeValues()
-    })
-  })
-  for (const n of [widthNumber, heightNumber, aspectNumber, ...cropNumbers])
-    n.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        n.dispatchEvent(new Event('change'))
-        confirmSize()
-      }
-    })
-  sizeOkBtn.addEventListener('click', confirmSize)
-  sizeCancelBtn.addEventListener('click', cancelSize)
 
   window.addEventListener(
     'keydown',

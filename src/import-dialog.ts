@@ -39,6 +39,7 @@ import {
   withStep,
   workSize,
 } from './pipeline.ts'
+import { markPreset, presetButtons } from './size-pane.ts'
 import { $, clamp, getContext } from './util.ts'
 
 /** What the dialog reads and changes of the app: the pattern on the canvas, and a few of its actions. */
@@ -63,8 +64,6 @@ export interface ImportHost {
   closeThreadPicker(): void
   setStatus(message: string, level?: StatusLevel): void
   drawPattern(context: CanvasRenderingContext2D, threads: string[]): void
-  presetButtons(): string
-  markPreset(root: HTMLElement): void
 }
 
 export function createImportDialog(app: ImportHost) {
@@ -315,7 +314,7 @@ export function createImportDialog(app: ImportHost) {
     <div class="field" title="Pattern size in stitches"><span class="name">Size</span><span class="size">
       <input type="number" data-size="width" min="${MIN_SIZE}" max="${MAX_WIDTH}" /> ×
       <input type="number" data-size="height" min="${MIN_SIZE}" max="${MAX_HEIGHT}" />
-    </span><span class="choices presets">${app.presetButtons()}</span></div>
+    </span><span class="choices presets">${presetButtons()}</span></div>
     <div class="field" title="Stitch height / width: depends on yarn and gauge. The picture is fitted to it, so it isn't stretched once knit"><span class="name">Ratio</span><span class="control">
       <input type="range" data-aspect min="${MIN_ASPECT}" max="${MAX_ASPECT}" step="0.01" />
       <input type="number" data-aspect min="${MIN_ASPECT}" max="${MAX_ASPECT}" step="0.01" />
@@ -375,7 +374,7 @@ export function createImportDialog(app: ImportHost) {
       input.value = `${input.dataset.size === 'width' ? app.width : app.height}`
     for (const input of stitchControls.querySelectorAll<HTMLInputElement>('[data-aspect]'))
       input.value = `${app.aspect}`
-    app.markPreset(stitchControls)
+    markPreset(stitchControls, app.width, app.height)
   }
 
   /**
