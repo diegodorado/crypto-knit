@@ -1,7 +1,6 @@
 {
   "name": "crypto-knit",
   "version": "1.0.0",
-  "main": "index.js",
   "license": "MIT",
   "private": true,
   "scripts": {
@@ -9,17 +8,15 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "node --experimental-transform-types --no-warnings test/brother-fdd.test.ts && node --experimental-transform-types --no-warnings test/brother-floppy.test.ts && node --experimental-transform-types --no-warnings test/pattern.test.ts && node --experimental-transform-types --no-warnings test/color.test.ts && node --experimental-transform-types --no-warnings test/portrait.test.ts && node --experimental-transform-types --no-warnings test/history.test.ts && node --experimental-transform-types --no-warnings test/pipeline.test.ts",
+    "check": "biome check",
+    "lint": "biome lint",
+    "format": "biome format --write",
     "brother:pull": "node --experimental-transform-types --no-warnings scripts/brother-pull.ts",
     "upload": "dotenv -- bash -c 'ncftpput -z -R -v -m -u \"$FTPUSR\" -p \"$FTPPWD\"  ftp.ceiborg.com /public_html/cryptoknit dist/* dist/.htaccess'"
   },
   "devDependencies": {
-    "@typescript-eslint/eslint-plugin": "^6.16.0",
-    "@typescript-eslint/parser": "^6.16.0",
+    "@biomejs/biome": "2.6.11",
     "dotenv-cli": "^7.3.0",
-    "eslint": "^8.56.0",
-    "eslint-config-prettier": "^9.1.0",
-    "eslint-plugin-import": "^2.29.1",
-    "prettier": "^3.1.1",
     "sass": "^1.69.6",
     "serialport": "^13.0.0",
     "typescript": "^5.2.2",

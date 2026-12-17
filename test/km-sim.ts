@@ -109,5 +109,8 @@ export function wire(model: Model) {
   const kmRx = new BufferedLink(async () => {})
   const fddLink = new BufferedLink(async (b) => kmRx.push(b))
   const km = new KnittingMachineSim(model, (b) => fddLink.push(b), kmRx)
-  return { km, fddLink, close: () => (fddLink.close(), kmRx.close()) }
+  return { km, fddLink, close: () => {
+      fddLink.close()
+      kmRx.close()
+    } }
 }

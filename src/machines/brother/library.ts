@@ -49,7 +49,10 @@ export function memoryStorage(): KeyValue {
 export function patternKey(p: Pattern): string {
   let h = 0x811c9dc5
   const add = (b: number) => (h = Math.imul(h ^ (b & 0xff), 0x01000193) >>> 0)
-  const add16 = (n: number) => (add(n >> 8), add(n))
+  const add16 = (n: number) => {
+    add(n >> 8)
+    add(n)
+  }
   add16(p.width)
   add16(p.height)
   for (let i = 0; i < p.width * p.height; i++) add(p.stitches[i] ? 1 : 0)

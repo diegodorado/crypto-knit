@@ -245,7 +245,7 @@ export function resampleArea(
   return out
 }
 
-const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v)
+const clamp01 = (v: number) => (v < 0 ? 0 : Math.min(v , 1))
 
 /** Mask alpha (0..1) through a ramp around 0.5, as wide as `softness`: 0 is a hard cut. */
 export function softenMask(alpha: Float32Array, softness: number): Float32Array {
@@ -348,7 +348,7 @@ function bilateral(ch: Float32Array[], w: number, h: number) {
 function curve(f: (v: number) => number, steps = 4096) {
   const table = Float32Array.from({ length: steps + 2 }, (_, i) => f(Math.min(1, i / steps)))
   return (v: number) => {
-    const t = (v <= 0 ? 0 : v >= 1 ? 1 : v) * steps
+    const t = (v <= 0 ? 0 : Math.min(v , 1)) * steps
     const i = t | 0
     return table[i] + (table[i + 1] - table[i]) * (t - i)
   }

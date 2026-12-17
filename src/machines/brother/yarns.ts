@@ -95,7 +95,7 @@ export function readYarns(model: Model, data: Uint8Array, patterns: Numbered[]):
     if (colors < 1 || colors > MAX_COLORS || i + ENTRY_FIXED + 3 * colors > d.length) return found
     const threads = Array.from({ length: colors }, (_, c) => {
       const at = i + ENTRY_FIXED + 3 * c
-      return '#' + [d[at], d[at + 1], d[at + 2]].map((b) => b.toString(16).padStart(2, '0')).join('')
+      return `#${[d[at], d[at + 1], d[at + 2]].map((b) => b.toString(16).padStart(2, '0')).join('')}`
     })
     entries.push({
       number: u16(i),

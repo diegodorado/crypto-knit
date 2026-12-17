@@ -162,7 +162,7 @@ export class Track extends Memory {
 
   /** Select a pattern (901 by default) on selector 2, centered at `position`, one copy, row 1. */
   setSelector(position: number, number = FIRST_PATTERN_NUMBER): void {
-    this.setNibbles(-22, '2' + pad(number, 3))
+    this.setNibbles(-22, `2${pad(number, 3)}`)
     // motif2 copies, motif1 position, motif1 copies, selector1 position
     this.setNibbles(-6, pad(0, 3) + pad(position, 3) + pad(1, 3) + pad(position, 3))
     this.setNibbles(-254, '0001')

@@ -19,7 +19,8 @@ import { readYarns, type Yarns } from '../src/machines/brother/yarns.ts'
 import { MODELS, type Model } from '../src/machines/brother/track.ts'
 import { DEFAULT_THREADS, encodeState, toRgba, validSize } from '../src/pattern.ts'
 
-const UPNG: typeof UPNGModule = (UPNGModule as any).default ?? UPNGModule
+// a CommonJS module: its default export, where the loader wraps it
+const UPNG: typeof UPNGModule = (UPNGModule as unknown as { default?: typeof UPNGModule }).default ?? UPNGModule
 
 const { values: args } = parseArgs({
   options: {
@@ -90,7 +91,7 @@ function describe(p: StoredPattern, mem: Inspection, threads: string[], noted: b
     p.slots
       ? `Height:     ${rows} rows of the picture = ${p.height} knitted rows (${p.colors} passes per row, one per color)`
       : `Height:     ${rows} rows`,
-    `Colors:     ${p.slots ? p.colors : 2}${p.slots ? ', double bed (memo cycles ' + p.colors + '..1)' : ', single bed'}`,
+    `Colors:     ${p.slots ? p.colors : 2}${p.slots ? `, double bed (memo cycles ${p.colors}..1)` : ', single bed'}`,
     ...threads.map((t, i) =>
       p.slots ? `            ${i + 1} = color ${i + 1} (memo ${i + 1}): ${t}` : `            ${i ? 'contrast yarn' : 'background (main yarn)'}: ${t}`,
     ),
@@ -165,7 +166,7 @@ const logPath = `${base}.log`
 const t0 = Date.now()
 const log = (line: string, show = !args.quiet) => {
   const l = `${((Date.now() - t0) / 1000).toFixed(2).padStart(8)}s  ${line}`
-  appendFileSync(logPath, l + '\n')
+  appendFileSync(logPath, `${l}\n`)
   if (show) console.log(l)
 }
 

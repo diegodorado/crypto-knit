@@ -4,7 +4,8 @@ import UPNGModule from '@pdf-lib/upng'
 import { type Oklab, hexToOklab, hexToOklch, hexToRgb, oklabDistance, oklabToRgb, rgbToOklab } from './color.ts'
 
 // node loads the commonjs build, whose default export ends up under .default
-const UPNG: typeof UPNGModule = (UPNGModule as any).default ?? UPNGModule
+// a CommonJS module: its default export, where the loader wraps it
+const UPNG: typeof UPNGModule = (UPNGModule as unknown as { default?: typeof UPNGModule }).default ?? UPNGModule
 
 /** Most colors a pattern can have; `threads` always holds this many (the unused ones are spares). */
 export const SLOTS = 4

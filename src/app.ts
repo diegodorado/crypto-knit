@@ -145,7 +145,7 @@ const setStatus = (message: string, level: StatusLevel = 'info') => {
     return
   }
   console.log(message)
-  statusEl.innerText = message
+  statusEl.textContent = message
   // long messages are cut off; the full text on hover
   statusEl.title = message
   statusEl.className = level
@@ -243,7 +243,7 @@ const placeCursor = () => {
 const updateToolUI = () => {
   pencilBtn.classList.toggle('active', tool === 'pencil')
   fillBtn.classList.toggle('active', tool === 'fill')
-  brushSizeBtn.innerText = `${brushSize}`
+  brushSizeBtn.textContent = `${brushSize}`
   for (const b of brushMenu.children) b.classList.toggle('selected', Number((b as HTMLElement).dataset.size) === brushSize)
   placeCursor()
 }
@@ -985,7 +985,7 @@ const updateMachineInfo = () => {
 
 /** Status bar, middle: size, stitch ratio, and whether the imported image is still kept. */
 const updatePatternInfo = () => {
-  patternInfo.innerText = [
+  patternInfo.textContent = [
     `${width} × ${height}`,
     `${colors} colors`,
     `ratio ${aspect}`,
@@ -1059,7 +1059,7 @@ const tryConnectSerial = async () => {
       await machine.connect(ports[i])
       // exit if connected succesfully
       break
-    } catch (e) {
+    } catch {
       // silently ignore
     }
   }
@@ -1126,7 +1126,7 @@ const updateThreadPicker = () => {
 }
 
 const setPreview = (next: string[] | null) => {
-  previewThreads = next && next.some((t, i) => t !== threads[i]) ? next : null
+  previewThreads = next?.some((t, i) => t !== threads[i]) ? next : null
   updateSelectedColor()
   render()
 }
@@ -1357,7 +1357,7 @@ const renderImportPreview = () => {
     context.fillRect(0, box.y, box.x, box.h)
     context.fillRect(box.x + box.w, box.y, W - box.x - box.w, box.h)
   }
-  previewLabel.innerText =
+  previewLabel.textContent =
     previewStep === 'view'
       ? 'Before the steps · drag to pan, scroll to zoom'
       : previewStep
@@ -1367,7 +1367,7 @@ const renderImportPreview = () => {
     li.classList.toggle('previewing', li.dataset.step === previewStep)
   imageControls.querySelector('.viewGroup > summary')!.classList.toggle('previewing', previewStep === 'view')
   paintKnitPreview()
-  stitchLabel.innerText = `${width} × ${height} stitches, ${colors} colors`
+  stitchLabel.textContent = `${width} × ${height} stitches, ${colors} colors`
   renderMatchRows()
 }
 
@@ -1423,13 +1423,13 @@ const updateViewRows = () => {
     if (!li) continue
     const value = held.view[k.key]
     li.querySelector<HTMLInputElement>('input')!.value = `${value}`
-    li.querySelector<HTMLElement>('.value')!.innerText =
+    li.querySelector<HTMLElement>('.value')!.textContent =
       k.key === 'rotate' ? `${Math.round(value)}°` : k.key === 'zoom' ? `${value.toFixed(2)}×` : value.toFixed(2)
     li.querySelector<HTMLButtonElement>('.reset')!.disabled = value === NO_VIEW[k.key]
   }
   // the group's line, for when it's closed
   const { zoom, rotate } = held.view
-  viewSummary.innerText = `${zoom.toFixed(2)}× · ${Math.round(rotate)}°`
+  viewSummary.textContent = `${zoom.toFixed(2)}× · ${Math.round(rotate)}°`
 }
 
 /** The view changed (a slider, a drag or a scroll on the preview): redraw on the next frame. */
@@ -1515,7 +1515,7 @@ const updateKnob = (root: HTMLElement, k: Knob, settings: PipelineSettings, on =
   const value = settings[k.key] as number
   input.value = `${value}`
   input.disabled = !on
-  ;(input.nextElementSibling as HTMLElement).innerText = formatKnob(value, k.step)
+  ;(input.nextElementSibling as HTMLElement).textContent = formatKnob(value, k.step)
 }
 
 /** Stage 1 rows from the held settings: switches, knobs, values, notes. */
@@ -1529,7 +1529,7 @@ const updateStepList = () => {
     li.querySelector<HTMLInputElement>('[data-toggle]')!.checked = on
     updateKnob(li, IMAGE_STEP_INFO[id].knob, held.settings, on)
     const detecting = id === 'background' && on && held.detectionNote
-    li.querySelector<HTMLElement>('.note')!.innerText = detecting
+    li.querySelector<HTMLElement>('.note')!.textContent = detecting
       ? held.detectionNote === 'loading'
         ? 'loading…'
         : held.detectionNote!
@@ -1904,7 +1904,7 @@ const setCropBounds = () => {
       input.step = '1'
     }
   })
-  $('cropTitle').innerText = importedImage
+  $('cropTitle').textContent = importedImage
     ? 'Crop · % of the image (− adds margin)'
     : 'Crop · stitches (− adds margin)'
 }

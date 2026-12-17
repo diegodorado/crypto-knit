@@ -2,7 +2,7 @@
 // Run: yarn test
 import assert from 'node:assert/strict'
 import { BufferedLink } from '../src/serial.ts'
-import { FloppyEmulator } from '../src/machines/brother/fdd.ts'
+import { FloppyEmulator, type FddEvents } from '../src/machines/brother/fdd.ts'
 import { buildTracks, fromSlots } from '../src/machines/brother/pattern.ts'
 import { SECTOR_SIZE, sectorsPerTrack, type Model } from '../src/machines/brother/track.ts'
 
@@ -17,7 +17,9 @@ function setup(model: Model) {
     received.push(b)
   })
   const logs: string[] = []
-  const fdd = new FloppyEmulator(link, model, { log: (l, m) => logs.push(`${l}: ${m}`) })
+  // the test adds handlers to these as it goes
+  const events: FddEvents = { log: (l, m) => logs.push(`${l}: ${m}`) }
+  const fdd = new FloppyEmulator(link, model, events)
   fdd.run()
   /** Send bytes and wait for `n` replies. */
   const km = async (bytes: string | Uint8Array, n = 1) => {
@@ -29,7 +31,7 @@ function setup(model: Model) {
     }
     return received.slice(start, start + n)
   }
-  return { fdd, link, km, logs }
+  return { fdd, link, km, logs, events }
 }
 
 const OK = '00000000'
@@ -71,7 +73,7 @@ async function testKH930() {
 }
 
 async function testKH940() {
-  const { fdd, km, link } = setup('KH-940')
+  const { fdd, km, link, events } = setup('KH-940')
   const pattern = { width: 60, height: 80, stitches: Uint8Array.from({ length: 60 * 80 }, (_, i) => i % 2) }
   const tracks = buildTracks('KH-940', pattern)
   fdd.load(tracks)
@@ -85,7 +87,9 @@ async function testKH940() {
 
   // KM saving its memory: W00..W31
   let saved: Uint8Array | null = null
-  ;(fdd as any).events.trackReceived = (d: Uint8Array) => (saved = d)
+  events.trackReceived = (d: Uint8Array) => {
+    saved = d
+  }
   for (let s = 0; s < 32; s++) {
     assert.equal(str((await km(`W${String(s).padStart(2, '0')}\r`))[0]), OK)
     assert.equal(str((await km(tracks[0].sector(s)))[0]), OK)

@@ -1,7 +1,7 @@
 // Brother FB-100 floppy disk drive emulator.
 // The knitting machine is the master: it sends a command, we answer.
 import type { ByteLink } from '../../serial.ts'
-import { MODELS, SECTOR_SIZE, Track, sectorsPerTrack, trackNumber, type Model } from './track.ts'
+import { MODELS, SECTOR_SIZE, type Track, sectorsPerTrack, trackNumber, type Model } from './track.ts'
 
 const enc = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0))
 const latin1 = (b: Uint8Array) => String.fromCharCode(...b)
