@@ -1,6 +1,9 @@
 // Several patterns in one memory image (one track): add, replace, delete, select. Every change
-// rebuilds the track from its decoded patterns, so the numbers stay as they are; the machine's
-// working state starts clean (see rebuild).
+// rebuilds the track from its decoded patterns; the machine's working state starts clean (see
+// rebuild). The numbers run 901, 902, … with no gaps: a deleted pattern's followers move down.
+
+/** The first number the machine gives your own patterns. */
+export const FIRST_NUMBER = 901
 import { inspectMemory } from './inspect.ts'
 import { encodeRows, patternBytes, type Pattern } from './pattern.ts'
 import { Track, trackSize, VARIATIONS, type Model } from './track.ts'
@@ -29,7 +32,13 @@ export const emptyMemory = (model: Model) => new Track(model).data
  * the pointers would land where the old patterns were, and a KH-940 given such a memory clears
  * it. Only what was chosen survives: the selected pattern (if still there) and the variations.
  */
-export function rebuild(model: Model, base: Uint8Array, patterns: MemoryPattern[]): Track {
+export function rebuild(
+  model: Model,
+  base: Uint8Array,
+  patterns: MemoryPattern[],
+  /** Old number to new, when patterns were renumbered (a number left out: that pattern is gone). */
+  renumbered?: Map<number, number>,
+): Track {
   if (base.length !== trackSize(model)) throw new Error(`Memory is ${base.length} bytes, not ${trackSize(model)}`)
   const t = new Track(model)
   for (const p of patterns) {
@@ -41,7 +50,8 @@ export function rebuild(model: Model, base: Uint8Array, patterns: MemoryPattern[
   const over = reservedBytes(model, patterns.length) - (t.size - t.availableOffset())
   if (over > 0) throw new Error(`Doesn't fit: ${over} bytes more than the memory has free`)
   const old = new Track(model, base)
-  const selected = selectedNumber(model, base)
+  const was = selectedNumber(model, base)
+  const selected = was !== null && renumbered ? (renumbered.get(was) ?? null) : was
   if (selected !== null && patterns.some((p) => p.number === selected)) {
     select(t, selected)
     for (const v of VARIATIONS) t.setVariation(v, old.variation(v))
@@ -66,7 +76,7 @@ export function addPattern(model: Model, base: Uint8Array, p: Pattern): { track:
   const free = freeBytes(model, base)
   if (bytesNeeded(p, model) > free) throw new Error(`Needs ${bytesNeeded(p, model)} bytes, ${free} free`)
   const used = new Set(patterns.map((q) => q.number))
-  let number = 901
+  let number = FIRST_NUMBER
   while (used.has(number)) number++
   const track = rebuild(model, base, [...patterns, { ...p, number }])
   return { track: select(track, number), number }
@@ -82,15 +92,22 @@ export function replacePattern(model: Model, base: Uint8Array, number: number, p
   )
 }
 
+/** Delete pattern `number`; the ones after it move down a number, so they stay 901, 902, … */
 export function deletePattern(model: Model, base: Uint8Array, number: number): Track {
   const patterns = patternsIn(model, base)
   if (!patterns.some((q) => q.number === number)) throw new Error(`No pattern ${number}`)
+  const kept = patterns.filter((q) => q.number !== number).sort((a, b) => a.number - b.number)
+  const renumbered = new Map(kept.map((q, i) => [q.number, FIRST_NUMBER + i]))
   return rebuild(
     model,
     base,
-    patterns.filter((q) => q.number !== number),
+    kept.map((q) => ({ ...q, number: renumbered.get(q.number)! })),
+    renumbered,
   )
 }
+
+/** The number pattern `n` has after deleting `deleted` (null: it was the one deleted). */
+export const numberAfterDelete = (n: number, deleted: number) => (n === deleted ? null : n > deleted ? n - 1 : n)
 
 /**
  * Select a pattern to knit after loading: selector 2, centered, row 1; DOUBLE LENGTH on for a

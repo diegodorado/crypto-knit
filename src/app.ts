@@ -1322,7 +1322,7 @@ const openImportDialog = (rerun = false) => {
   closeThreadPicker()
   // shown first, so switching to the view doesn't open it again
   importModal.hidden = false
-  setImportEmpty(false)
+  updateImportDone()
   if (view !== 'import') setView('import')
   if (rerun) {
     const held = importedImage!
@@ -1370,45 +1370,30 @@ const writeViewUrl = (push: boolean) => {
   else history.replaceState(null, '', url)
 }
 
-/** The import view before there's an image: only a way to pick one. */
-const importEmpty = $('importEmpty')
-const setImportEmpty = (empty: boolean) => {
-  importEmpty.hidden = !empty
-  for (const el of importModal.querySelectorAll<HTMLElement>('.stage, #importDoneBtn, #importOtherBtn'))
-    el.hidden = empty
-  updateImportDone()
-}
-
 /** For a Brother pattern on the canvas, Done replaces it, or the picture is added as a new one. */
 const updateImportDone = () => {
   const replacing = machine instanceof Brother && editing !== null
   $('importDoneBtn').textContent = replacing ? `Replace ${editing}` : 'Done'
-  $('importNewBtn').hidden = !replacing || !importEmpty.hidden
+  $('importNewBtn').hidden = !replacing
 }
 
 /**
- * Switch views. Leaving the import keeps it (as Done; its Cancel takes it back); without an image
- * the import view only offers to pick one.
+ * Switch views. Leaving the import keeps it (as Done; its Cancel takes it back). The import view
+ * needs a picture: without one, it's the drawing (the import button opens the file picker instead).
  */
 const setView = (next: ViewId, push = true) => {
+  if (next === 'import' && !importedImage) next = 'draw'
   if (next === view) return
   const prev = view
   // set first: closing the old view reports back, and must not switch again
   view = next
   if (prev === 'import') {
     // left for another view: the picture is kept as a new pattern (nothing is replaced unasked)
-    if (importEmpty.hidden) finishImport(true)
-    else closeImportDialog()
+    finishImport(true)
   }
   if (prev === 'machine') machinePage.close()
   closeThreadPicker()
-  if (next === 'import' && importModal.hidden) {
-    if (importedImage) openImportDialog(false)
-    else {
-      importModal.hidden = false
-      setImportEmpty(true)
-    }
-  }
+  if (next === 'import' && importModal.hidden) openImportDialog(false)
   if (next === 'machine') machinePage.open(machine)
   updateViewButtons()
   writeViewUrl(push)
@@ -1434,11 +1419,9 @@ const finishImport = (asNew = false) => {
   showPattern()
 }
 
-/** Take back the import (or the change that opened the dialog); with no image, just leave. */
+/** Take back the import (or the change that opened the dialog). */
 const cancelImport = () => {
-  const empty = !importEmpty.hidden
   closeImportDialog()
-  if (empty) return
   const before = undoHistory.drop()
   if (before) restore(before)
   updateHistoryUI()
@@ -1938,8 +1921,8 @@ const init = () => {
 
   filepicker.addEventListener('change', handleFileChange)
   serialBtn.addEventListener('click', onSerialClick)
-  importViewBtn.addEventListener('click', () => setView('import'))
-  $('importPickBtn').addEventListener('click', () => filepicker.click())
+  // a picture held from the last import: back to its dialog; otherwise straight to picking one
+  importViewBtn.addEventListener('click', () => (importedImage ? setView('import') : filepicker.click()))
   // an image dropped on the import view (or on the drawing) is imported
   for (const target of [importModal, document.body]) {
     target.addEventListener('dragover', (e) => {
@@ -2098,9 +2081,9 @@ const init = () => {
       if (editing === null) machinePage.showFirst(b)
     })
   }
-  // a reload keeps the view (import needs its image, which isn't kept)
-  const start = viewFromUrl()
-  if (start !== 'import') setView(start, false)
+  // a reload keeps the view (not the import: its picture isn't kept)
+  setView(viewFromUrl(), false)
+  writeViewUrl(false)
 }
 
 const onResize = () => {

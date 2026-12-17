@@ -5,7 +5,7 @@
 //            patterns), each pattern marked against the machine; Load (551), then knitting
 // A machine without a memory to pull (Passap) has Connection and a plain Send.
 import { Brother, type BrotherEvent } from './machines/brother.ts'
-import { bytesNeeded, deletePattern, emptyMemory, freeBytes } from './machines/brother/compose.ts'
+import { bytesNeeded, deletePattern, emptyMemory, freeBytes, numberAfterDelete } from './machines/brother/compose.ts'
 import { hasUnloadedChanges, saveDraft, syncToDraft, working } from './brother-draft.ts'
 import { patternKey } from './machines/brother/library.ts'
 import { ask } from './ask.ts'
@@ -608,14 +608,18 @@ export function createMachinePage(o: MachinePageOptions) {
           if (
             !(await ask({
               title: `Delete pattern ${number}?`,
-              text: 'It leaves the machine on the next load.',
+              text: 'It leaves the machine on the next load; the patterns after it move down a number.',
               ok: 'Delete',
             }))
           )
             break
-          saveDraft(b!, deletePattern(b!.model, w!.data, number).data)
-          // the canvas always shows a pattern of the memory: the first, if its own is gone
-          if (o.editing() === number) showFirst(b!)
+          {
+            // the canvas follows its pattern to its new number; if its own is gone, the first
+            const was = o.editing()
+            o.setEditing(was === null ? null : numberAfterDelete(was, number))
+            saveDraft(b!, deletePattern(b!.model, w!.data, number).data)
+            if (was === number) showFirst(b!)
+          }
           break
         case 'open': {
           const p = shown.send!.patterns[Number(btn.dataset.pattern)]

@@ -30,6 +30,7 @@ import { readYarns, reservedBytes, YARNS_AT } from '../src/machines/brother/yarn
 import {
   addPattern,
   deletePattern,
+  numberAfterDelete,
   emptyMemory,
   patternsIn,
   rebuild,
@@ -569,7 +570,7 @@ function testComposeRealDumps() {
   }
 }
 
-/** Add, replace, delete and select on one memory; numbers stay, gaps are reused. */
+/** Add, replace, delete and select on one memory; numbers stay 901, 902, … with no gaps. */
 function testComposeEdits() {
   const pat = (w: number, h: number, _seed: number, colors = 2) =>
     fromSlots(w, h, picture(w, h, colors).indexes, colors)
@@ -586,29 +587,37 @@ function testComposeEdits() {
   // the newest is selected, DOUBLE LENGTH set for the multicolor one
   assert.equal(selectedNumber('KH-940', mem), 902)
   assert.ok(inspectMemory('KH-940', mem).variations.includes('DOUBLE LENGTH'))
-  mem = addPattern('KH-940', mem, c).track.data
+  r = addPattern('KH-940', mem, c)
+  assert.equal(r.number, 903)
+  mem = r.track.data
+  // 903 selected; deleting 902 moves it to 902, and the selection with it
   mem = deletePattern('KH-940', mem, 902).data
   let i = inspectMemory('KH-940', mem)
   assert.deepEqual(i.problems, [])
   assert.deepEqual(
     i.patterns.map((p) => p.number),
-    [901, 903],
+    [901, 902],
   )
-  // the gap is reused by the next one
+  assert.equal(selectedNumber('KH-940', mem), 902)
+  assert.deepEqual(Array.from(i.patterns[1].stitches), Array.from(c.stitches))
+  assert.equal(numberAfterDelete(903, 902), 902)
+  assert.equal(numberAfterDelete(901, 902), 901)
+  assert.equal(numberAfterDelete(902, 902), null)
+  // the next one goes at the end
   r = addPattern('KH-940', mem, b)
-  assert.equal(r.number, 902)
+  assert.equal(r.number, 903)
   mem = r.track.data
   mem = replacePattern('KH-940', mem, 901, c).data
-  mem = selectPattern('KH-940', mem, 903).data
+  mem = selectPattern('KH-940', mem, 902).data
   i = inspectMemory('KH-940', mem)
   assert.deepEqual(i.problems, [])
-  assert.equal(selectedNumber('KH-940', mem), 903)
+  assert.equal(selectedNumber('KH-940', mem), 902)
   assert.ok(!i.variations.includes('DOUBLE LENGTH'))
   const by = new Map(i.patterns.map((p) => [p.number, p]))
   for (const [n, want] of [
     [901, c],
-    [902, b],
-    [903, c],
+    [902, c],
+    [903, b],
   ] as const) {
     const got = by.get(n)!
     assert.deepEqual(
