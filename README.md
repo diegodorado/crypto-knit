@@ -45,8 +45,9 @@ two stages, both always in view, each with its own preview:
 Nothing in the app changes until Done; Cancel takes the whole import back. The last settings are
 remembered, one set for photos and one for pixel art.
 
-Research on turning a photo into a game-style pixel-art portrait (a model trained to run in the
-browser, datasets, teacher models): [docs/portrait-to-pixel-art.md](docs/portrait-to-pixel-art.md).
+Turning a photo into a game-style pixel-art portrait, with a small model trained to run in the
+browser: [docs/portrait-model.md](docs/portrait-model.md) (what pixinit needs, licensing). The
+research, dataset and training live in the separate img2pxl repo.
 
 - [ ] Tune the defaults and the knob ranges on real photos.
 - [ ] Build a corpus of input/output examples (photos and hand-made pixel art) to tune the
