@@ -47,7 +47,7 @@ remembered, one set for photos and one for pixel art.
 
 Turning a photo into a game-style pixel-art portrait, with a small model trained to run in the
 browser: [docs/portrait-model.md](docs/portrait-model.md) (what pixinit needs, licensing). The
-research, dataset and training live in the separate img2pxl repo.
+research, dataset and training live in the separate [pixinit-portraits](https://github.com/diegodorado/pixinit-portraits) repo.
 
 - [ ] Tune the defaults and the knob ranges on real photos.
 - [ ] Build a corpus of input/output examples (photos and hand-made pixel art) to tune the

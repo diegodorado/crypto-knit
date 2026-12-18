@@ -2,8 +2,8 @@
 
 pixinit's portrait mode is to use a small image-to-image model, run in the browser (ONNX Runtime
 Web on WebGPU), that turns a face photo into a 128×128 pixel-art portrait for the knitting steps.
-The model and its training data are made in a separate repo, **img2pxl** (for now a sibling
-folder, `../img2pxl`), which holds the research notes (`docs/portrait-to-pixel-art.md`, moved
+The model and its training data are made in a separate repo, [pixinit-portraits](https://github.com/diegodorado/pixinit-portraits),
+which holds the research notes (`docs/portrait-to-pixel-art.md`, moved
 from here), the dataset factory, the training code and the full licensing write-up
 (`docs/LICENSING.md`).
 
@@ -34,8 +34,8 @@ image asset, and that license has terms pixinit has to carry:
    - While the teacher uses the PixelArtRedmond 1.5V LoRA, the model is also non-commercial: not
      for selling the portraits. pixinit is free and has no ads, so that's fine here; a fork that
      sells portraits would have to retrain on a different teacher.
-3. **Credit the photographers** by linking img2pxl's `CREDITS.md` (from the same line). The
+3. **Credit the photographers** by linking [CREDITS.md](https://github.com/diegodorado/pixinit-portraits/blob/main/CREDITS.md) (from the same line). The
    training photos are CC BY 2.0, public domain or CC0 (FFHQ) and CC BY 4.0 (FairFace).
 
-Details, layer by layer from the photos to here: img2pxl's `docs/LICENSING.md`. *Not legal
+Details, layer by layer from the photos to here: [LICENSING.md](https://github.com/diegodorado/pixinit-portraits/blob/main/docs/LICENSING.md). *Not legal
 advice.*
