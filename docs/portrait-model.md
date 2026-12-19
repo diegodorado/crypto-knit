@@ -15,8 +15,10 @@ This page is what pixinit needs to know to use the model.
   pinned version, not committed here.
 - Its license and model card, which name the dataset version it was trained on.
 
-The model expects the same face crop as training: detect the face (YuNet), take a square of 1.9×
-the face size around it, resize to the model's input. Its output is 128×128 with about 8–16
+The model expects the same input as training: detect the face (YuNet), take a square of 1.9×
+the face size around it, cut the person out and put them on flat gray #808080 (training used
+BiRefNet; in the browser a small person segmenter such as MediaPipe's selfie segmenter, Apache
+2.0, should do), then resize to the model's input. Its output is 128×128 with about 8–16
 colors and a flat background; pixinit's existing steps (stitch shape, palette and yarn match,
 dither, cleanup) make it knittable.
 
